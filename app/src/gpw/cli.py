@@ -252,10 +252,12 @@ def build_service(config: AppConfig, dry_run: bool):
 
         learner = Learner(dictionary, UIAReader, config.dictionary.learn_seconds, log_text=config.debug_log_transcripts)
     screen = None
-    if d.screen_names and not dry_run:
+    if (d.screen_names or d.fit_to_cursor) and not dry_run:
         from .screen import ScreenReader, UIAWindowReader
 
-        screen = ScreenReader(UIAWindowReader, d.screen_names_skip)
+        screen = ScreenReader(
+            UIAWindowReader, d.screen_names_skip, read_names=d.screen_names, read_cursor=d.fit_to_cursor
+        )
     assets = write_assets(config.data_dir / "assets")
     return DictationService(
         config, engine, mic, clean=clean, dictionary=dictionary, snippets=snippets, learner=learner,
@@ -275,9 +277,10 @@ def run_serve(config: AppConfig, port: int | None, dry_run: bool) -> int:
         raise
     logger.info(
         "Dictation service ready on http://127.0.0.1:%s model=%s prep=%s warm_mic=%s ai_cleanup=%s auto_learn=%s "
-        "screen_names=%s%s",
+        "screen_names=%s fit_to_cursor=%s%s",
         server.server_port, service.engine.model, config.dictation.audio_prep, config.dictation.warm_mic,
-        config.cleanup_enabled, service.learner is not None, service.screen is not None,
+        config.cleanup_enabled, service.learner is not None,
+        service.screen is not None and service.screen.read_names, config.dictation.fit_to_cursor,
         " (dry run: no OpenAI calls)" if dry_run else "",
     )
     try:
