@@ -396,9 +396,11 @@ class DictationService:
                 note = "snippets.yaml has an error, so this may have been a snippet. Run gpw snippets to see it."
             cleaned = clean_dictation(
                 raw_text, words.replace if words else {}, terms=words.terms if words else [],
-                fillers=c.remove_fillers, commands=c.spoken_commands, ai=self.clean,
+                fillers=c.remove_fillers, commands=c.spoken_commands, ai=self.clean, times=c.clock_times,
             )
             text = cleaned.text
+            if cleaned.clock_times:
+                record["clock_times"] = cleaned.clock_times
             if cleaned.ai_seconds is not None:
                 record.update(cleanup=_r(cleaned.ai_seconds), cleanup_ai=cleaned.ai_status)
                 if cleaned.ai_status == "rejected":

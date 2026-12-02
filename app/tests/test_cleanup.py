@@ -145,3 +145,12 @@ def test_light_cleanup_changes_no_content_words(raw):
 
     out = clean_dictation(raw, {}).text
     assert _words(out) == _content_words(raw)
+
+
+def test_clock_times_run_after_dictionary_fixes_and_can_be_turned_off():
+    raw = "Stand up is at 10 a.m. Um, I could do 10-15 or 10-20. We need 5-10 candidates."
+    on = clean_dictation(raw, {})
+    assert on.text == "Stand up is at 10 a.m. I could do 10:15 or 10:20. We need 5-10 candidates."
+    assert on.clock_times == 2
+    off = clean_dictation(raw, {}, times=False)
+    assert "10-15 or 10-20" in off.text and off.clock_times == 0
