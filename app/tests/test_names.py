@@ -252,11 +252,22 @@ GLUED_PAGE = "Ana Campo\nSan Diego, California\nMikaya Laurent\nHonoluluHi Matt,
         ("SmithReply", "Smith Reply"),
         ("JonHi there", "Jon Hi there"),  # a short head, but a common word after it
         ("McDonald DeShawn MacArthur LaToya", "McDonald DeShawn MacArthur LaToya"),
+        # Surname prefixes, even before a common word: DeLong, LaRose (Codex review on #15).
+        ("John DeLong, Ann LaRose, Pieter VanDerMeer", "John DeLong, Ann LaRose, Pieter VanDerMeer"),
+        ("FitzGerald VanderWal McKinney", "FitzGerald VanderWal McKinney"),
+        ("John DeLongHi Matt", "John DeLong Hi Matt"),  # glue after a compound surname still splits
         ("Messaging | LinkedIn, PowerPoint, SharePoint", "Messaging | LinkedIn, PowerPoint, SharePoint"),
     ],
 )
 def test_unglue(text, out):
     assert unglue(text) == out
+
+
+def test_compound_surnames_still_respell():
+    screen = extract_names([("near", "John DeLong\nThanks, John DeLong")])
+    assert "John DeLong" in screen.names and "DeLong" in screen.words
+    fix = NameFix(set(screen.words), near=set(screen.near), tiers=screen.tiers, closeness=screen.closeness)
+    assert fix("Ask John De Long about it.") == "Ask John DeLong about it."
 
 
 def test_glued_words_never_become_screen_names():

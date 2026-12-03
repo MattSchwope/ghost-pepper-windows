@@ -56,9 +56,15 @@ _NAME_TOKEN = re.compile(
     rf"(?<![\w@/\\])(?P<word>[A-ZÀ-ÖØ-ÞĀ-Ž][{_LETTERS}'’-]*?[a-zß-öø-ÿ][{_LETTERS}'’-]*?)(?P<poss>['’]s)?(?![\w@'’-])"
 )
 _GAP = re.compile(r"[ \t]{1,2}")  # what may sit between the words of one full name
-# unglue: a capital inside a word starts a new word when what comes before it is this long
-# (HonoluluHi), or what follows is a common word (JonView). McDonald, DeShawn, MacArthur stay whole.
+# unglue: a capital inside a word starts a new word when the piece before it is this long
+# (HonoluluHi), or GLUE_MIN_SHORT_HEAD long with a common word after it (JonHi). Never after a
+# surname prefix: McDonald, DeLong, LaRose, VanDerMeer, FitzGerald stay whole.
 GLUE_MIN_HEAD = 5
+GLUE_MIN_SHORT_HEAD = 3
+NAME_PREFIXES = frozenset("""
+    mc mac o d da de del dela della den der des di du el fitz la le los san santa st ste ten ter van
+    vanden vander von
+""".split())
 _LETTER_RUN = re.compile(rf"[{_LETTERS}]+")
 _INNER_CAPITAL = re.compile(r"(?<=[a-zß-öø-ÿ])(?=[A-ZÀ-ÖØ-ÞĀ-Ž])")
 # Place words: never respelled into a name on screen (Camp Smith, Fort Shafter, Pearl Harbor).
@@ -203,19 +209,20 @@ def extends(a: str, b: str) -> bool:
 def unglue(text: str) -> str:
     """Split words that the window ran together: Chrome names a list item by all its text, so
     "Honolulu" over "Hi Matt, ..." can read "HonoluluHi Matt". A capital inside a word starts a
-    new word when the part before it has GLUE_MIN_HEAD letters or more, or the part after it is a
-    common word. McDonald, DeShawn and MacArthur stay whole, and so do common words (LinkedIn)."""
+    new word when the piece just before it has GLUE_MIN_HEAD letters or more, or has
+    GLUE_MIN_SHORT_HEAD and a common word follows (JonHi). Never after a surname prefix
+    (NAME_PREFIXES: McDonald, DeLong, LaRose, VanDerMeer), and never inside a common word (LinkedIn)."""
 
     def split(m: re.Match[str]) -> str:
         pieces = _INNER_CAPITAL.split(m.group(0))
         if len(pieces) == 1 or is_common(m.group(0)):  # LinkedIn, PowerPoint, SharePoint stay whole
             return m.group(0)
-        out, head = pieces[0], pieces[0]
-        for piece in pieces[1:]:
-            if len(head) >= GLUE_MIN_HEAD or is_common(piece):
-                out, head = out + " " + piece, piece
-            else:
-                out, head = out + piece, head + piece
+        out = pieces[0]
+        for prev, piece in zip(pieces, pieces[1:]):
+            glued = prev.casefold() not in NAME_PREFIXES and (
+                len(prev) >= GLUE_MIN_HEAD or (len(prev) >= GLUE_MIN_SHORT_HEAD and is_common(piece))
+            )
+            out += (" " if glued else "") + piece
         return out
 
     return _LETTER_RUN.sub(split, text)
