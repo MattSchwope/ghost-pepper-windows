@@ -10,8 +10,11 @@ from gpw.names import (
     extract_names,
     looks_like_name_variant,
     merge_keywords,
+    extends,
+    loose_score,
     name_key,
     sounds_alike,
+    unglue,
 )
 
 
@@ -226,3 +229,74 @@ def test_eval_two_spellings_on_screen_leave_the_word_alone():
     words = extract_names(screen).words
     for heard in ["Ask Kellie about it.", "Ask Kelly about it.", "Ask Shaun about it."]:
         assert NameFix(words)(heard) == heard
+
+
+# -- Honolulu and Camp Smith (2026-12-03): a glued screen word, and names that only extend a word --
+# Pasted "Yes, this is in HonoluluHi at Campo Smith." from LinkedIn Recruiter in Chrome, where a
+# conversation list item is named by all its text run together ("Honolulu" over "Hi Matt, ...").
+
+ROBERT = "Hi, Robert. Thanks for the prompt response. Yes, this is in Honolulu at Camp Smith."
+MIKAYA = (
+    "Hi, Mikaya. Thanks for the prompt response. Yes, this is On Island in Honolulu at Camp Smith. "
+    "Is that a location you're able to consider?"
+)
+GLUED_NEAR = "Robert Campos\nHonoluluHi Matt, thanks for reaching out about the role."
+GLUED_PAGE = "Ana Campo\nSan Diego, California\nMikaya Laurent\nHonoluluHi Matt, sounds good"
+
+
+@pytest.mark.parametrize(
+    "text, out",
+    [
+        ("HonoluluHi Matt", "Honolulu Hi Matt"),
+        ("Jon BrunoView profile", "Jon Bruno View profile"),
+        ("SmithReply", "Smith Reply"),
+        ("JonHi there", "Jon Hi there"),  # a short head, but a common word after it
+        ("McDonald DeShawn MacArthur LaToya", "McDonald DeShawn MacArthur LaToya"),
+        ("Messaging | LinkedIn, PowerPoint, SharePoint", "Messaging | LinkedIn, PowerPoint, SharePoint"),
+    ],
+)
+def test_unglue(text, out):
+    assert unglue(text) == out
+
+
+def test_glued_words_never_become_screen_names():
+    screen = extract_names([("near", GLUED_NEAR), ("page", GLUED_PAGE)])
+    assert not any("HonoluluHi" in n for n in screen.names) and "HonoluluHi" not in screen.words
+    assert {"Campos", "Campo", "Robert"} <= screen.words
+
+
+@pytest.mark.parametrize(
+    "a, b", [("Honolulu", "HonoluluHi"), ("Camp", "Campo"), ("Camp", "Campos"), ("Steven", "Stevens")]
+)
+def test_a_word_with_more_on_the_end_is_another_word(a, b):
+    assert extends(a, b) and extends(b, a)
+    assert not sounds_alike(a, b)
+
+
+@pytest.mark.parametrize(
+    "a, b", [("Clark", "Clarke"), ("Brown", "Browne"), ("Sara", "Sarah"), ("Mat", "Matt"), ("Ann", "Anne")]
+)
+def test_a_silent_e_an_h_or_a_doubled_letter_is_the_same_name(a, b):
+    assert not extends(a, b)
+    assert sounds_alike(a, b)
+
+
+def test_loose_pass_never_stretches_a_word_into_a_longer_name():
+    assert loose_score("camp", "Campos") is None
+    assert loose_score("honolulu", "HonoluluHi") is None
+
+
+@pytest.mark.parametrize("text", [ROBERT, MIKAYA])
+def test_honolulu_and_camp_smith_stay_as_said(text):
+    screen = extract_names([("near", GLUED_NEAR), ("page", GLUED_PAGE)])
+    fix = NameFix(set(screen.words), near=set(screen.near), tiers=screen.tiers, closeness=screen.closeness)
+    assert fix(text) == text and fix.changed == 0
+    # Even if a glued word or a longer surname reached the respeller, neither would be taken.
+    fix = NameFix({"HonoluluHi", "Campo", "Campos"}, near={"Robert Campos", "HonoluluHi"})
+    assert fix(text) == text and fix.changed == 0
+
+
+def test_place_words_are_never_respelled():
+    fix = NameFix({"Kamp", "Forte"}, near={"Kamp", "Forte"})
+    text = "Meet at Camp Smith, then Fort Shafter."
+    assert fix(text) == text and fix.changed == 0
