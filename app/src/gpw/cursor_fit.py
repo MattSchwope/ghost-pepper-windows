@@ -9,7 +9,8 @@ rules that fired are logged.
 
 Rules, in the order they run:
   lower         the cursor sits after text that does not end a sentence (a word, a number, a comma,
-                a dash): lowercase the first word, unless it looks like a name (keeps_capital).
+                a dash): lowercase the first word if it is a common lowercase word (LOWERCASE_WORDS:
+                the, maybe, really, big). Anything else keeps its capital: a city, a name, a term.
   no_period     text follows the cursor on the same line: drop the final period. Not ?, !, an
                 ellipsis or an abbreviation (U.S., p.m., etc.), and not when a whole sentence goes
                 in ahead of another one (the cursor after a sentence end, a capital after it).
@@ -27,7 +28,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Iterable
 
-from .names import is_common, known_name
+from .name_data import COMMON_WORDS
 
 CONTEXT_CHARS = 20  # characters read on each side of the cursor
 
@@ -45,15 +46,74 @@ ABBREVIATIONS = frozenset({
     "sr", "st", "vs",
 })
 
-# Capitalized even mid-sentence, though names.COMMON_WORDS lists them (they are common on screen).
-# "May" is left out: mid-sentence it is far more often "may".
+# Capitalized even mid-sentence, though name_data.COMMON_WORDS lists them (they are common on screen):
+# days, months, products and first names.
 KEEP_CAPITAL = frozenset({
     "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
     "january", "february", "march", "april", "june", "july", "august", "september", "october",
     "november", "december",
-    "copilot", "excel", "gmail", "google", "linkedin", "microsoft", "onedrive", "onenote", "outlook",
-    "powerpoint", "sharepoint", "webex",
+    "chrome", "copilot", "edge", "excel", "firefox", "gmail", "google", "linkedin", "microsoft", "notepad",
+    "onedrive", "onenote", "outlook", "powerpoint", "safari", "sharepoint", "slack", "teams", "webex",
+    "windows", "zoom",
+    "al", "ai", "grace", "joy", "mark", "rose",
 })
+
+# Ordinary words that open a few words added mid-sentence. Only these are lowercased there: a word
+# not listed (Honolulu, Camp, Kavaliro) keeps the capital the speech model gave it. Missing a word
+# here costs a stray capital, as before this feature; lowercasing a city costs a wrong word.
+_MORE_LOWERCASE = """
+    a an the this that these those some any each every all both either neither no another other others
+    such much many more most few fewer less least several enough own same whole half
+    me my mine you your yours he him his she her hers it its we us our ours they them their theirs
+    one ones someone somebody something somewhere anyone anybody anything anywhere everyone everybody
+    everything everywhere nobody nothing nowhere none myself yourself himself herself itself ourselves
+    themselves who whom whose what which where when why how whatever whichever whoever whenever wherever
+    about above across after against along alongside among amongst around as at before behind below
+    beneath beside besides between beyond by despite down during except for from in inside into like
+    near of off on onto out outside over past since through throughout till to toward towards under
+    underneath unlike until up upon via with within without per plus minus versus
+    and but or nor so yet because although though while whereas if unless whether once than then
+    else otherwise instead also just really very quite rather pretty fairly maybe perhaps probably
+    possibly definitely certainly actually basically honestly hopefully obviously clearly simply
+    usually often sometimes always never ever already still soon later now today tomorrow yesterday
+    tonight again almost nearly only even especially mostly mainly generally specifically currently
+    recently finally eventually quickly slowly immediately together however therefore anyway too well
+    not yes okay sure absolutely exactly fully totally completely entirely partly somewhat
+    approximately roughly directly personally unfortunately fortunately apparently essentially
+    literally seriously typically ideally naturally originally initially previously afterwards
+    meanwhile overall first second third next last lastly earlier further furthermore moreover
+    nevertheless regardless likely unlikely here there there's that's it's let's
+    is are was were be been being am do does did done doing have has had having will would shall
+    should can could may might must need needs needed want wants wanted get gets got gotten getting
+    go goes going went gone make makes made making take takes took taken taking see sees saw seen
+    know knows knew known think thinks thought say says said tell tells told ask asks asked give
+    gives gave given come comes came coming find finds found use uses using work works worked
+    working call calls called try tries tried trying feel felt keep keeps kept let lets put puts
+    seem seems seemed help helps helped show shows showed shown hear heard play run runs ran move
+    moved live lives lived believe bring brings brought happen happened happens write wrote written
+    sit stand lose lost pay paid meet meets met include includes included including continue set
+    learn change changed lead led understand watch follow stop create speak spoke read allow add
+    added spend spent grow open opened walk win offer offered remember love loved consider
+    considered considering appear buy bought wait waiting serve send sent expect expected build built
+    stay stayed fall cut reach remain suggest suggested raise pass sell require required report
+    decide decided pull check checked start started starting finish finished plan planned hope
+    hoped like liked look looks looked looking sounds sound mean means meant guess
+    good great new old big small little large long short high low early late important different
+    same right wrong real true false best better worse worst free full nice quick easy hard possible
+    available current recent local final main only top bottom open closed ready busy happy glad sorry
+    able interested excited sure fine clear strong solid perfect awesome amazing cool super
+    part way time year day week month hour minute people person thing things job role position
+    company client candidate candidates interview meeting email message note salary rate location
+    office site onsite remote hybrid contract project schedule list update question questions answer
+    info information details experience background resume skills clearance date morning afternoon
+    evening night weekend couple lot bit number point case kind sort type side place area home house
+    room school business money problem issue reason idea fact end rest team teams
+    hi hello hey thanks thank please wow oh ah
+    don't doesn't didn't can't cannot won't wouldn't shouldn't couldn't isn't aren't wasn't weren't
+    haven't hasn't hadn't we're we've we'll we'd you're you've you'll you'd they're they've they'll
+    they'd he's she's what's who's where's how's
+"""
+LOWERCASE_WORDS = (COMMON_WORDS | frozenset(_MORE_LOWERCASE.split())) - KEEP_CAPITAL - {"i"}
 
 _I_FORMS = re.compile(r"I(?:['’](?:m|ll|ve|d))?")
 _FIRST_WORD = re.compile(r"([ \t]*)([^\W\d_][\w'’]*)")
@@ -86,18 +146,16 @@ def sentence_goes_on(before: str) -> bool:
 
 
 def keeps_capital(word: str, keep: Iterable[str] = ()) -> bool:
-    """True when the word stays capitalized mid-sentence: I, acronyms, names and the words in `keep`
-    (dictionary terms, preferred spellings, names on screen)."""
+    """True when the word stays capitalized mid-sentence: anything but a common lowercase word
+    (LOWERCASE_WORDS), and always I, acronyms and the words in `keep` (dictionary terms, preferred
+    spellings, names on screen)."""
     if not word[:1].isupper():
         return True  # nothing to lowercase
     if _I_FORMS.fullmatch(word) or any(ch.isupper() for ch in word[1:]):
         return True  # I, I'm; NASA, McDonald, OK
     if word in keep:
         return True
-    folded = word.casefold()
-    if folded in KEEP_CAPITAL:
-        return True
-    return known_name(word) and not is_common(folded)  # Shawn stays; Will, Mark and Grace go lowercase
+    return word.casefold().replace("’", "'") not in LOWERCASE_WORDS  # Honolulu, Camp, Shawn stay
 
 
 def final_period(text: str) -> int:

@@ -66,7 +66,7 @@ def test_question_and_exclamation_marks_stay():
 def test_abbreviations_and_ellipses_keep_their_period():
     assert fit("In the U.S.", "we sell ", " and abroad") == "in the U.S."
     assert fit("At 5 p.m.", "meet ", " sharp") == "at 5 p.m."
-    assert fit("Pens, paper, etc.", "bring ", " to class") == "pens, paper, etc."
+    assert fit("Some pens, paper, etc.", "bring ", " to class") == "some pens, paper, etc."
     assert fit("And then...", "so ", " nothing") == "and then..."
 
 
@@ -85,22 +85,33 @@ def test_line_breaks_at_the_edges_stay_as_spoken():
 @pytest.mark.parametrize(
     "word",
     ["I", "I'm", "I’ll", "I've", "I'd", "NASA", "OK", "McDonald", "Monday", "March", "December",
-     "Microsoft", "Shawn", "Kelli"],
+     "Microsoft", "Teams", "Zoom", "Shawn", "Kelli", "Mark", "Grace", "Honolulu", "Chicago", "Camp", "Kavaliro"],
 )
 def test_keeps_capital(word):
     assert keeps_capital(word)
 
 
-@pytest.mark.parametrize("word", ["Maybe", "The", "A", "Really", "Will", "Mark", "May", "Don't", "Probably"])
+@pytest.mark.parametrize(
+    "word",
+    ["Maybe", "The", "A", "Really", "Will", "May", "Don't", "Don\u2019t", "Probably", "Also", "Big", "We", "Some"],
+)
 def test_lowercased(word):
     assert not keeps_capital(word)
 
 
+def test_a_city_mid_sentence_keeps_its_capital():
+    # 2026-12-01: "Honolulu, TSSCI." pasted "honolulu, TS/SCI." Only common lowercase words go lowercase.
+    result = fit_to_cursor("Honolulu, TS/SCI.", "located in ", "")
+    assert result.text == "Honolulu, TS/SCI." and result.rules == ["kept_capital"]
+    assert fit("Camp Smith.", "meet at ", " on Friday") == "Camp Smith"
+
+
 def test_dictionary_terms_and_names_on_screen_keep_their_capital():
     assert keeps_capital("Kavaliro", {"Kavaliro"})
-    assert not keeps_capital("Kavaliro")
-    result = fit_to_cursor("Kavaliro will.", "ask", " know", keep={"Kavaliro"})
-    assert result.text == " Kavaliro will" and result.rules[0] == "kept_capital"
+    # A common word that is someone's name on screen or in the dictionary keeps its capital too.
+    assert keeps_capital("Will", {"Will"}) and not keeps_capital("Will")
+    result = fit_to_cursor("Will said.", "ask", " know", keep={"Will"})
+    assert result.text == " Will said" and result.rules[0] == "kept_capital"
 
 
 def test_i_and_names_stay_mid_sentence():
