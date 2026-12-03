@@ -6,6 +6,11 @@ How two spellings are judged the same name (sounds_alike):
   - Both in name_data.NAME_VARIANTS: only if they share a line (Sean and Shawn yes, Sean and Shane no).
   - Otherwise (most surnames): the same consonant key (name_key), a compatible first vowel sound,
     and spelling at least SIMILARITY alike (Smith and Smyth yes, Smith and Smart no).
+  - Never a spelling that is the other with more on the end (extends): Camp is not Campo or
+    Campos. A silent e, an h or a doubled last letter is the same name (Clarke, Sarah, Matt).
+
+Words the window runs together ("HonoluluHi", from Chrome naming a list item by all its text)
+are split before names are picked out (unglue).
 
 Where a name sits matters (screen.py splits the window into zones): names near the cursor (the
 conversation or email being answered) go first as keywords, win when the screen shows two
@@ -51,6 +56,22 @@ _NAME_TOKEN = re.compile(
     rf"(?<![\w@/\\])(?P<word>[A-ZÀ-ÖØ-ÞĀ-Ž][{_LETTERS}'’-]*?[a-zß-öø-ÿ][{_LETTERS}'’-]*?)(?P<poss>['’]s)?(?![\w@'’-])"
 )
 _GAP = re.compile(r"[ \t]{1,2}")  # what may sit between the words of one full name
+# unglue: a capital inside a word starts a new word when the piece before it is this long
+# (HonoluluHi), or GLUE_MIN_SHORT_HEAD long with a common word after it (JonHi). Never after a
+# surname prefix: McDonald, DeLong, LaRose, VanDerMeer, FitzGerald stay whole.
+GLUE_MIN_HEAD = 5
+GLUE_MIN_SHORT_HEAD = 3
+NAME_PREFIXES = frozenset("""
+    mc mac o d da de del dela della den der des di du el fitz la le los san santa st ste ten ter van
+    vanden vander von
+""".split())
+_LETTER_RUN = re.compile(rf"[{_LETTERS}]+")
+_INNER_CAPITAL = re.compile(r"(?<=[a-zß-öø-ÿ])(?=[A-ZÀ-ÖØ-ÞĀ-Ž])")
+# Place words: never respelled into a name on screen (Camp Smith, Fort Shafter, Pearl Harbor).
+PLACE_WORDS = frozenset("""
+    airport avenue base bay beach camp city county falls fort harbor harbour heights island lake
+    mount port river road springs station street valley village
+""".split())
 _TRANSPARENT = " \t\"'“”‘’([{*•·-–—>#"
 
 
@@ -171,6 +192,42 @@ def vowel_classes(word: str) -> frozenset[str]:
     return frozenset(classes)
 
 
+def extends(a: str, b: str) -> bool:
+    """Is one spelling the other with more on the end, so a different word? Camp and Campo or
+    Campos, Honolulu and HonoluluHi, Steven and Stevens. Not when all it adds is a silent e,
+    an h or its last letter again: Clark and Clarke, Sara and Sarah, Mat and Matt."""
+    fa, fb = _fold(a), _fold(b)
+    short, long = (fa, fb) if len(fa) <= len(fb) else (fb, fa)
+    if not short or len(short) == len(long) or not long.startswith(short):
+        return False
+    extra = long[len(short):]
+    if extra == "h" or extra == short[-1] or (extra == "e" and short[-1] not in "aeiouy"):
+        return False
+    return True
+
+
+def unglue(text: str) -> str:
+    """Split words that the window ran together: Chrome names a list item by all its text, so
+    "Honolulu" over "Hi Matt, ..." can read "HonoluluHi Matt". A capital inside a word starts a
+    new word when the piece just before it has GLUE_MIN_HEAD letters or more, or has
+    GLUE_MIN_SHORT_HEAD and a common word follows (JonHi). Never after a surname prefix
+    (NAME_PREFIXES: McDonald, DeLong, LaRose, VanDerMeer), and never inside a common word (LinkedIn)."""
+
+    def split(m: re.Match[str]) -> str:
+        pieces = _INNER_CAPITAL.split(m.group(0))
+        if len(pieces) == 1 or is_common(m.group(0)):  # LinkedIn, PowerPoint, SharePoint stay whole
+            return m.group(0)
+        out = pieces[0]
+        for prev, piece in zip(pieces, pieces[1:]):
+            glued = prev.casefold() not in NAME_PREFIXES and (
+                len(prev) >= GLUE_MIN_HEAD or (len(prev) >= GLUE_MIN_SHORT_HEAD and is_common(piece))
+            )
+            out += (" " if glued else "") + piece
+        return out
+
+    return _LETTER_RUN.sub(split, text)
+
+
 def spelling_similarity(a: str, b: str) -> float:
     return SequenceMatcher(None, _fold(a), _fold(b)).ratio()
 
@@ -186,6 +243,8 @@ def sounds_alike(a: str, b: str) -> bool:
     ga, gb = _VARIANTS.get(a.casefold()), _VARIANTS.get(b.casefold())
     if ga and gb:
         return bool(ga & gb)
+    if extends(a, b):
+        return False
     if name_key(a) != name_key(b):
         return False
     va, vb = vowel_classes(a), vowel_classes(b)
@@ -284,6 +343,7 @@ def extract_names(text: str | Sequence[tuple[str, str]], max_names: int = MAX_SC
     parts = [("page", text)] if isinstance(text, str) else [(z, t) for z, t in text if t]
     if not parts:
         return ScreenNames()
+    parts = [(zone, unglue(part)) for zone, part in parts]
     lower_words: set[str] = set()
     for _, part in parts:
         lower_words.update(re.findall(r"\b[a-zß-öø-ÿ][\w'’-]*\b", part))
@@ -412,6 +472,8 @@ def loose_score(heard: str, name: str, known: bool = False) -> float | None:
     h, n = _fold(heard), _fold(name)
     if len(h) < 3 or len(n) < 3 or min(len(h), len(n)) / max(len(h), len(n)) < LOOSE_LENGTH_RATIO:
         return None  # "Del More" is not all of "Delmer Hayes"
+    if extends(h, n):
+        return None  # "Camp" is not a mumbled "Campos"
     kh, kn = name_key(h), name_key(n)
     if not kh or not kn or kh[0] != kn[0]:
         return None
@@ -489,6 +551,8 @@ class NameFix:
             # Friday mid-sentence, and a "Frid" on screen must not cut it short. Will and Mark still
             # change mid-sentence, where the capital marks them as names.
             return None
+        if word.casefold() in PLACE_WORDS:
+            return None  # Camp Smith, Fort Shafter
         matches = {s for s in self._near_words if sounds_alike(word, s)}
         if not matches:
             matches = {s for s in self.screen_words if sounds_alike(word, s)}
@@ -549,6 +613,8 @@ class NameFix:
         and, on its own, not one the strict pass already had a say about."""
         f = word.casefold()
         if word.isupper() or len(_fold(word)) < 2 or f in self._exact or f in self._prefer or f in self._preferred:
+            return False
+        if f in PLACE_WORDS:
             return False
         return not alone or not any(sounds_alike(word, s) for s in self.screen_words)
 

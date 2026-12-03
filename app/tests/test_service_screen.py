@@ -242,3 +242,19 @@ def test_recruiter_logs_how_the_focus_was_found(make_service, caplog, focus_on, 
     assert f"app=chrome.exe focus={how} found=" in caplog.text
     service.pasted(result.dictation_id, 1500, 40, True)
     assert latency_records(service)[-1]["screen_focus"] == how
+
+
+def test_honolulu_and_camp_smith_paste_as_said(make_service):
+    # 2026-12-03, LinkedIn Recruiter in Chrome: pasted "Yes, this is in HonoluluHi at Campo Smith."
+    from test_names import GLUED_NEAR, GLUED_PAGE, ROBERT
+
+    class Recruiter:
+        app, title = "chrome.exe", "Messaging | LinkedIn Talent Solutions - Google Chrome"
+        focus = "field"
+
+        def parts(self):
+            return [("near", GLUED_NEAR), ("page", GLUED_PAGE)]
+
+    service = make_service(engine=FakeEngine(text=ROBERT), screen=ScreenReader(lambda: FakeWindowReader(Recruiter())))
+    result = dictate(service)
+    assert result.text == ROBERT
