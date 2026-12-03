@@ -74,6 +74,8 @@ snippets:
 cleanup:
   remove_fillers: true     # drop um, uh, erm
   spoken_commands: true    # say "new line" or "new paragraph" to break the text there
+  clock_times: true        # "10-15" -> "10:15" when it reads as a time ("at 10 a.m.", "tomorrow",
+                           # "meeting" nearby); "10-15 years" and "5-10 candidates" stay ranges
   ai_pass: false           # extra text-model pass (openai.text_model) for punctuation and false starts.
                            # Adds a round trip to every dictation; its answer is thrown away if it
                            # changed a word. Leave off while measuring Phase 1 latency.

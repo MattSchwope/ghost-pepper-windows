@@ -62,6 +62,7 @@ UPLOAD_FORMATS = ("flac", "wav")
 class CleanupConfig:
     remove_fillers: bool = True
     spoken_commands: bool = True
+    clock_times: bool = True  # "10-15" -> "10:15" when it reads as a time (clock_times.py)
 
 
 @dataclass(frozen=True)
@@ -291,6 +292,7 @@ def parse_config(raw: dict[str, Any]) -> AppConfig:
         cleanup=CleanupConfig(
             remove_fillers=bool(cleanup.get("remove_fillers", True)),
             spoken_commands=bool(cleanup.get("spoken_commands", True)),
+            clock_times=bool(cleanup.get("clock_times", True)),
         ),
         dictionary=parse_dictionary_config(raw.get("dictionary") or {}),
         snippets=parse_snippets_config(raw.get("snippets") or {}),

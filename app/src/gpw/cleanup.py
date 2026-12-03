@@ -1,7 +1,8 @@
 """Light cleanup for dictation. Word choice is never changed.
 
 Rules (local, well under a millisecond), in this order:
-  1. dictionary fixes (dictionary.yaml replace:)
+  1. dictionary fixes (dictionary.yaml replace:), then clock times written as ranges
+     ("10-15" -> "10:15" when it reads as a time; clock_times.py)
   2. filler removal: um, uh, erm
   3. optional text-model pass (cleanup.ai_pass) for punctuation and false starts.
      words_kept() throws its answer away if it changed, added or reordered a word.
@@ -17,6 +18,7 @@ import time
 from dataclasses import dataclass
 from typing import Callable
 
+from .clock_times import fix_clock_times
 from .dictionary import apply_replacements
 
 logger = logging.getLogger(__name__)
@@ -148,6 +150,7 @@ class CleanupResult:
     text: str
     ai_seconds: float | None = None
     ai_status: str = "off"  # off | used | unchanged | rejected | failed
+    clock_times: int = 0  # "10-15" turned into "10:15"
 
 
 def keep_term_case(text: str, terms: list[str], replace: dict[str, str]) -> str:
@@ -163,8 +166,12 @@ def clean_dictation(
     fillers: bool = True,
     commands: bool = True,
     ai: Callable[[str], str] | None = None,
+    times: bool = True,
 ) -> CleanupResult:
     text = apply_replacements(raw, replace)
+    clock_times = 0
+    if times:
+        text, clock_times = fix_clock_times(text)
     if fillers:
         text = remove_fillers(text)
     ai_seconds, ai_status = None, "off"
@@ -186,4 +193,4 @@ def clean_dictation(
         text = apply_spoken_commands(text)
     if ai_status == "used":
         text = keep_term_case(text, terms or [], replace)
-    return CleanupResult(text=text, ai_seconds=ai_seconds, ai_status=ai_status)
+    return CleanupResult(text=text, ai_seconds=ai_seconds, ai_status=ai_status, clock_times=clock_times)

@@ -118,6 +118,7 @@ Cleanup never changes word choice:
 
 - `cleanup.remove_fillers` drops um, uh and erm.
 - `cleanup.spoken_commands`: say "new line" or "new paragraph" to break the text there. "a new line of credit" stays as words.
+- `cleanup.clock_times`: the speech model writes "ten fifteen" as "10-15". This turns it into "10:15" when it reads as a time: a.m. or p.m. after it, "at" before it, or a time clue nearby such as "at 10 a.m.", "tomorrow", "Monday", "meeting" or "call". Counts stay ranges: "10-15 years", "5-10 candidates", "10-15%", "160-180k".
 - `cleanup.ai_pass` (off by default) adds a text-model pass for punctuation and false starts. It adds a round trip, and its answer is thrown away if it changed, added or reordered a word.
 
 ### Snippets

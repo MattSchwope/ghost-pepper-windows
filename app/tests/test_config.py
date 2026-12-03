@@ -114,6 +114,7 @@ def test_phase_2_defaults():
     config = parse_config({"app": {"data_dir": "D:/GP"}})
     assert config.hotkeys.add_word == "^!d"
     assert config.cleanup.remove_fillers is True and config.cleanup.spoken_commands is True
+    assert config.cleanup.clock_times is True
     assert config.cleanup_enabled is False and config.prompt_profile == "dictation_light"
     assert config.dictionary_path == Path("D:/GP/dictionary.yaml")
     assert config.dictionary.max_keywords == 100 and config.dictionary.auto_learn is False
@@ -123,11 +124,12 @@ def test_phase_2_defaults():
 def test_phase_2_settings():
     config = parse_config({
         "hotkeys": {"add_word": ""},
-        "cleanup": {"remove_fillers": False, "spoken_commands": False, "ai_pass": True},
+        "cleanup": {"remove_fillers": False, "spoken_commands": False, "clock_times": False, "ai_pass": True},
         "dictionary": {"path": "E:/words.yaml", "max_keywords": 20, "auto_learn": True, "learn_seconds": 8},
     })
     assert config.hotkeys.add_word == ""
     assert config.cleanup.remove_fillers is False and config.cleanup.spoken_commands is False
+    assert config.cleanup.clock_times is False
     assert config.cleanup_enabled is True
     assert config.dictionary_path == Path("E:/words.yaml")
     assert config.dictionary.max_keywords == 20 and config.dictionary.auto_learn is True
