@@ -114,6 +114,19 @@ def test_dictionary_terms_and_names_on_screen_keep_their_capital():
     assert result.text == " Will said" and result.rules[0] == "kept_capital"
 
 
+def test_possessive_names_keep_their_capital():
+    # Codex on #13: "Shawn's team." after "ask " must not become "shawn's team".
+    assert fit("Shawn's team.", "ask ", " today") == "Shawn's team"
+    assert keeps_capital("Will's", {"Will"}) and keeps_capital("Will’s", {"Will"})
+    assert keeps_capital("James'", {"James"})
+    result = fit_to_cursor("Will's desk.", "near ", " now", keep={"Will"})
+    assert result.text == "Will's desk" and result.rules[0] == "kept_capital"
+    # A possessive is never lowercased through its base word: Frank's is someone's, not frank.
+    assert keeps_capital("Frank's") and keeps_capital("Bill's")
+    # Contractions are listed whole and still go lowercase.
+    assert not keeps_capital("It's") and not keeps_capital("That’s") and not keeps_capital("Let's")
+
+
 def test_i_and_names_stay_mid_sentence():
     assert fit("I don't.", "and", " know") == " I don't"
     assert fit("Shawn.", "tell", " about it") == " Shawn"

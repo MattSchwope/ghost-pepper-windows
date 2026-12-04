@@ -116,6 +116,7 @@ _MORE_LOWERCASE = """
 LOWERCASE_WORDS = (COMMON_WORDS | frozenset(_MORE_LOWERCASE.split())) - KEEP_CAPITAL - {"i"}
 
 _I_FORMS = re.compile(r"I(?:['’](?:m|ll|ve|d))?")
+_POSSESSIVE = re.compile(r"(.+?)['’]s?")  # Shawn's, Will’s, James'
 _FIRST_WORD = re.compile(r"([ \t]*)([^\W\d_][\w'’]*)")
 
 
@@ -148,13 +149,16 @@ def sentence_goes_on(before: str) -> bool:
 def keeps_capital(word: str, keep: Iterable[str] = ()) -> bool:
     """True when the word stays capitalized mid-sentence: anything but a common lowercase word
     (LOWERCASE_WORDS), and always I, acronyms and the words in `keep` (dictionary terms, preferred
-    spellings, names on screen)."""
+    spellings, names on screen), possessives included: Will's when Will is in `keep`."""
     if not word[:1].isupper():
         return True  # nothing to lowercase
     if _I_FORMS.fullmatch(word) or any(ch.isupper() for ch in word[1:]):
         return True  # I, I'm; NASA, McDonald, OK
-    if word in keep:
+    possessive = _POSSESSIVE.fullmatch(word)
+    if word in keep or (possessive is not None and possessive.group(1) in keep):
         return True
+    # Exact lookup only: a possessive is not lowercased by its base word (Frank's and Bill's stay), and
+    # contractions are listed as they are (it's, that's, let's).
     return word.casefold().replace("’", "'") not in LOWERCASE_WORDS  # Honolulu, Camp, Shawn stay
 
 

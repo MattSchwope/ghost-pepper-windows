@@ -284,6 +284,15 @@ def test_names_on_screen_and_dictionary_terms_keep_their_capital(make_service, t
     assert dictate(service).text == " Kavaliro staff"
 
 
+def test_a_dictionary_fix_keeps_its_capital_mid_sentence(make_service, tmp_path):
+    # Codex on #13: a replace: value with no terms: entry lost its capital ("big Sky is hiring").
+    path = tmp_path / "words.yaml"
+    path.write_text('replace:\n  "big skye": "Big Sky"\n', encoding="utf-8")
+    service = make_service(engine=FakeEngine(text="Big skye is hiring."), dictionary=DictionaryStore(path),
+                           screen=cursor_reader("I heard ", " now", text="Hi"))
+    assert dictate(service).text == "Big Sky is hiring"
+
+
 def test_start_of_a_sentence_pastes_a_full_sentence(make_service):
     service = make_service(engine=FakeEngine(text="Next we ship."), screen=cursor_reader("Done. ", ""))
     assert dictate(service).text == "Next we ship."

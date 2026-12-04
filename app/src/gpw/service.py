@@ -489,6 +489,8 @@ class DictationService:
             keep.update(word for name in screen.names.names for word in name.split())
         if words is not None:
             keep.update(word for term in words.terms for word in term.split())
+            # A replace: fix keeps the capital it writes (cleanup.keep_term_case does the same).
+            keep.update(word for fixed in words.replace.values() for word in fixed.split())
             keep.update(words.prefer)
             keep.update(words.prefer.values())
         known = cursor.status == "ok"
