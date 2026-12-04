@@ -70,6 +70,13 @@ dictation:
     - RoboForm.exe
     - CredentialUIBroker.exe
     - LogonUI.exe
+  fit_to_cursor: true      # fit each dictation to where the cursor is. Mid-sentence: no capital at the
+                           # start (I, names and dictionary terms keep theirs), no period at the end,
+                           # and a space where words would run together. At the start of a sentence
+                           # or in an empty box it pastes as a full sentence. Reads a few characters
+                           # on each side of the cursor through UI Automation (same skip list); they
+                           # are never saved, logged or sent.
+  short_no_period_words: 3 # where the cursor cannot be read: no period on dictations this short (0 = off)
 
 # Personal dictionary: terms sent as spelling hints, plus "heard": "Wanted" fixes.
 # `gpw dictionary` shows where it is and whether it has errors.

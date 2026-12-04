@@ -557,7 +557,9 @@ def test_words_around_the_phrase_stay_a_normal_dictation(make_service, snippet_s
 
 
 def test_an_unknown_name_stays_words_and_gets_normal_cleanup(make_service, snippet_store):
-    result = dictate(make_service(engine=FakeEngine(text="Um, insert outreach."), snippets=snippet_store))
+    no_fit = {"fit_to_cursor": False}  # a short dictation with no cursor read would lose its period
+    service = make_service(engine=FakeEngine(text="Um, insert outreach."), snippets=snippet_store, dictation=no_fit)
+    result = dictate(service)
     assert result.text == "Insert outreach." and result.note == ""
 
 
@@ -619,7 +621,8 @@ def test_a_broken_snippets_file_shows_a_note_only_when_it_could_matter(make_serv
     store = SnippetStore(tmp_path / "snippets.yaml")
     store.path.write_text("signature: [oops", encoding="utf-8")
     store.current()
-    result = dictate(make_service(engine=FakeEngine(text="Insert signature."), snippets=store))
+    no_fit = {"fit_to_cursor": False}  # a short dictation with no cursor read would lose its period
+    result = dictate(make_service(engine=FakeEngine(text="Insert signature."), snippets=store, dictation=no_fit))
     assert result.text == "Insert signature." and "gpw snippets" in result.note
     result.note.encode("latin-1")  # it travels in an HTTP header
     result = dictate(make_service(engine=FakeEngine(text="Just words."), snippets=store))

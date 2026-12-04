@@ -26,6 +26,7 @@ from .autolearn import Learner
 from .cleanup import clean_dictation
 from .clip_prep import encode, ffmpeg_filter, prepare_clip
 from .config import AppConfig
+from .cursor_fit import fit_to_cursor
 from .dictionary import DictionaryStore, apply_replacements
 from .engines import TimedText, clean_keywords
 from .latency import SCREEN_WAIT_CAP, append_record
@@ -33,7 +34,7 @@ from .markdown_store import append_daily_dictation
 from .mic import MicCapture, MicError, MicTimeout
 from .names import NameFix, merge_keywords
 from .recent import RecentDictation, RecentDictations, from_daily_log, snippet_label
-from .screen import ScreenReader, ScreenResult
+from .screen import CursorContext, ScreenReader, ScreenResult
 from .snippets import Snippet, SnippetStore, match_snippet, snippet_named, spoken_name
 
 logger = logging.getLogger(__name__)
@@ -131,7 +132,7 @@ class DictationService:
         self._pending: OrderedDict[int, dict[str, Any]] = OrderedDict()
         # Pasted text and the name spellings seen on screen, for auto-learn; never logged.
         self._texts: OrderedDict[int, tuple[str, frozenset[str]]] = OrderedDict()
-        self._screen_read: Any = None  # the screen-names read for the recording in progress (a Future)
+        self._screen_read: Any = None  # the screen read for the recording in progress (a screen.PendingRead)
         self.recent = RecentDictations()  # the recent-dictations window and paste_last; memory only, never logged
         self._watchdog: threading.Timer | None = None
         self._last_api = 0.0
@@ -201,7 +202,8 @@ class DictationService:
             "dictionary_path": self.dictionary.path.as_posix() if self.dictionary else "",
             "snippets_path": self.snippets.path.as_posix() if self.snippets else "",
             "auto_learn": self.learner is not None and self.learner.available,
-            "screen_names": self.screen is not None and self.screen.available,
+            "screen_names": self.screen is not None and self.screen.available and self.screen.read_names,
+            "fit_to_cursor": d.fit_to_cursor,
             "tap_ms": h.tap_ms,
             "double_tap_ms": h.double_tap_ms,
             "max_seconds": int(d.max_seconds),
@@ -431,7 +433,7 @@ class DictationService:
                 raw_text, words.replace if words else {}, terms=words.terms if words else [],
                 fillers=c.remove_fillers, commands=c.spoken_commands, ai=self.clean, names=fixer,
             )
-            text = cleaned.text
+            text = self._fit(dictation_id, cleaned.text, screen, words, record)
             self._log_names(dictation_id, screen, fixer, record)
             if cleaned.ai_seconds is not None:
                 record.update(cleanup=_r(cleaned.ai_seconds), cleanup_ai=cleaned.ai_status)
@@ -466,10 +468,41 @@ class DictationService:
                     self._texts.popitem(last=False)
             when = datetime.fromisoformat(record["ts"])
             label = snippet_label(snippet.name) if snippet is not None else ""
-            self.recent.add(RecentDictation(when, text, label=label, dictation_id=dictation_id))
-        logged = label or text
+            # Without the spaces added to fit the cursor: paste_last goes wherever the cursor is then.
+            kept = text if snippet is not None else text.strip(" ")
+            self.recent.add(RecentDictation(when, kept, label=label, dictation_id=dictation_id))
+        logged = label or kept
         self._post.submit(self._after_success, dictation_id, raw, rate, logged, raw_text, clip.raw_seconds, when)
         return StopResult("ok", dictation_id, text=text, note=note)
+
+    def _fit(
+        self, dictation_id: int, text: str, screen: ScreenResult | None, words: Any, record: dict[str, Any]
+    ) -> str:
+        """Fit the text to the cursor (cursor_fit.py). Logs which rules fired, never the text around the cursor."""
+        d = self.config.dictation
+        if not d.fit_to_cursor:
+            return text
+        cursor = screen.cursor if screen is not None else CursorContext("off")
+        keep: set[str] = set()  # words that keep their capital mid-sentence
+        if screen is not None:
+            keep.update(screen.names.words)
+            keep.update(word for name in screen.names.names for word in name.split())
+        if words is not None:
+            keep.update(word for term in words.terms for word in term.split())
+            # A replace: fix keeps the capital it writes (cleanup.keep_term_case does the same).
+            keep.update(word for fixed in words.replace.values() for word in fixed.split())
+            keep.update(words.prefer)
+            keep.update(words.prefer.values())
+        known = cursor.status == "ok"
+        fit = fit_to_cursor(
+            text, cursor.before if known else None, cursor.after if known else None,
+            short_words=d.short_no_period_words, keep=keep,
+        )
+        record["cursor"] = cursor.status
+        if fit.rules:
+            record["fit"] = ",".join(fit.rules)
+        logger.info("Dictation id=%s cursor=%s fit=%s", dictation_id, cursor.status, ",".join(fit.rules) or "-")
+        return fit.text
 
     def _screen_result(self, screen_read: Any, released: float, record: dict[str, Any]) -> ScreenResult | None:
         """Names read off the focused window, if the read is done by the deadline."""
