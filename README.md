@@ -204,6 +204,7 @@ Good to know:
 - **If it fails** (no internet, a damaged file), the recording moves to `_failed`, a notice says **Recording failed** and why, and clicking it opens `_failed`. Drag the file back into its folder to try again, or run `gpw inbox retry "<file>"`. Parts already transcribed are not paid for twice. `gpw inbox status` lists failed files with the reason.
 - The note date comes from the file name when it has one (`2026-11-18`, `20261118_140501`), else from the file's date. Recorded meetings go to `notes\meeting\`; captured calls stay in `notes\meetings\`.
 - Your dictionary terms are sent as spelling hints and its fixes are applied; light cleanup is not, so the transcript stays word for word. The summary comes from `openai.summary_model` with the folder's prompt in `app/prompts/`.
+- Beside the note, `<same name>.raw.txt` keeps the raw transcript, as for meetings: each part as GPT-Transcribe returned it, before dictionary fixes.
 - Recordings are processed one at a time in the background. Dictation and meeting capture keep working at full speed meanwhile.
 - Cost is about $0.27 per hour of audio plus a cent or two for the summary. Transcript text never goes into the service log, only file names, counts and timings.
 - Settings: the `inbox:` block and `files.inbox`. After updating Ghost Pepper, run `.\.venv\Scripts\python.exe -m pip install -e ".[test]"` once, which adds the `watchdog` package used to notice new files right away (without it, new files are still found within 30 seconds).

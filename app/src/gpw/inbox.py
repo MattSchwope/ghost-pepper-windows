@@ -19,13 +19,20 @@ Pipeline for one file, run on a background thread inside `gpw serve`, one file a
      dictionary keywords, the profile as context and the end of the previous batch carried over
      (meeting_transcript.transcribe_turns). Every finished part lands in the chunk cache.
   5. Dictionary fixes, then the summary model with the profile's prompt (summary.py).
-  6. notes/<profile>/YYYY-MM-DD <title>.md (notes.py), and the source moves to _done/.
+  6. notes/<profile>/YYYY-MM-DD <title>.md (notes.py) with the raw transcript beside it as
+     <same name>.raw.txt (each part as GPT-Transcribe returned it, before dictionary fixes, as for
+     meetings), and the source moves to _done/. Only then are the cached parts deleted.
+
+Cached parts live in <data_dir>/.work/inbox/<key>/. The key comes from the file's content
+(fingerprint: its size and blocks sampled from start to end), so a renamed re-drop resumes while
+another recording that merely has the same size and time never picks up its parts.
 
 Transcript text never goes to the log; file names, counts, stages and timings do.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -46,10 +53,10 @@ from . import audio
 from .config import INBOX_PROFILES, AppConfig, InboxConfig
 from .dictionary import DictionaryStore, apply_replacements
 from .engines import estimate_cost
-from .longform import ChunkCache, Engine, fmt_ts, paragraphs, work_key
+from .longform import ChunkCache, Engine, fmt_ts, paragraphs
 from .meeting import friendly_failure
 from .meeting_capture import TrackFile
-from .meeting_transcript import Turn, transcribe_turns
+from .meeting_transcript import Turn, render_raw, transcribe_turns
 from .notes import file_title, render_note, write_note
 from .summary import TextModel, load_profile, summarize
 from .vad import MIN_THRESHOLD_DBFS, Span, frame_db
@@ -65,6 +72,8 @@ PIECE_WINDOW = 30.0  # how far from the target a cut may move to land in a pause
 LEDGER_LIMIT = 200
 POLL_BUSY = 1.0  # rescan this often while a file is settling
 POLL_IDLE = 30.0  # and this often otherwise; watchdog events wake the scanner sooner
+FINGERPRINT_BLOCK = 1 << 20  # bytes read at each sampled spot of a recording
+FINGERPRINT_SAMPLES = 16  # spots from the first byte to the last; a file up to 16 MiB is read whole
 
 # What GPT-Transcribe and the summary are told about each profile.
 PROFILE_LABELS = {
@@ -386,8 +395,6 @@ class RecordingProcessor:
         try:
             stat = src.stat()
             level = prep_for(self.config.inbox, profile, name)
-            work = self.work_root / cache_key(src, stat.st_size, stat.st_mtime_ns, self.engine.model, level)
-            work.mkdir(parents=True, exist_ok=True)
             logger.info("Inbox %s: started profile=%s prep=%s size=%.1fMB", name, profile, level, stat.st_size / 1e6)
 
             if is_cloud_only(src):
@@ -399,6 +406,11 @@ class RecordingProcessor:
 
             stage = "audio prep"
             report("preparing the audio")
+            t = time.perf_counter()
+            work = self.work_root / cache_key(fingerprint(src), self.engine.model, level)
+            resumed = work.is_dir()
+            work.mkdir(parents=True, exist_ok=True)
+            logger.info("Inbox %s: fingerprint took=%.2fs cache=%s", name, time.perf_counter() - t, "found" if resumed else "new")
             t = time.perf_counter()
             wav = work / "clean.wav"
             if not wav.is_file():
@@ -445,6 +457,10 @@ class RecordingProcessor:
                 name, stats.requests, stats.cached, stats.batches, len(keywords),
                 " (dropped)" if stats.keywords_dropped else "", time.perf_counter() - t,
             )
+            # Kept beside the note: the only copy of what came back once the cached parts are deleted.
+            raw = render_raw(turns, texts, (
+                f"Raw transcript of {name}: each part as {self.engine.model} returned it, before dictionary fixes."
+            ), speakers=False)
             # Dictionary fixes; light cleanup is not run, so the transcript stays word for word.
             # Preferred name spellings (Phase 2b's `prefer:`) join here once that lands, as in meeting.py.
             replace = dictionary.replace if dictionary else {}
@@ -481,12 +497,12 @@ class RecordingProcessor:
             }
             note = write_note(
                 self.config.notes_dir / profile, f"{when:%Y-%m-%d} {file_title(summary.title)}",
-                render_note(fields, summary.title, summary.body, transcript),
+                render_note(fields, summary.title, summary.body, transcript), raw=raw,
             )
 
             stage = "move"
             dest = move_unique(src, self.inbox / DONE)
-            shutil.rmtree(work, ignore_errors=True)
+            shutil.rmtree(work, ignore_errors=True)  # only now: the raw transcript is saved beside the note
             self._record(dest, name, profile, "done", note=str(note))
             # The note's name comes from the summary, so only its folder is logged.
             logger.info("Inbox %s: note written to %s; source moved to %s total=%.2fs",
@@ -532,10 +548,33 @@ class RecordingProcessor:
         self.ledger.add(file=file, source=source, profile=profile, status=status, **fields)
 
 
-def cache_key(src: Path, size: int, mtime_ns: int, model: str, level: str) -> str:
-    """The work folder for a file. Leaves the name out, so a file renamed on its way through
-    _failed/ (talk (2).m4a) still finds its cached parts; a move or copy keeps size and time."""
-    return work_key(Path(f"recording{src.suffix.lower()}"), size, mtime_ns, model, level, int(PIECE_SECONDS // 60))
+def fingerprint(path: Path, block: int = FINGERPRINT_BLOCK, samples: int = FINGERPRINT_SAMPLES) -> str:
+    """Names a recording by its content without reading all of an hour-long file: its size and
+    `samples` blocks spread evenly from the first byte to the last, or every byte of a file no
+    bigger than that. Two different recordings differ in those blocks even when their size and
+    modified time match, as their audio differs all the way through; the same file renamed, moved
+    or copied does not."""
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        size = os.fstat(f.fileno()).st_size
+        h.update(f"{size}:".encode())
+        if size <= block * samples:
+            while chunk := f.read(block):
+                h.update(chunk)
+        else:
+            step = (size - block) / (samples - 1)
+            for i in range(samples):
+                f.seek(round(i * step))
+                h.update(f.read(block))
+    return h.hexdigest()[:20]
+
+
+def cache_key(content: str, model: str, level: str) -> str:
+    """The work folder for a file: its content `fingerprint` and the settings that change its parts.
+    The name is left out, so a file renamed on its way through _failed/ (talk (2).m4a) still finds
+    its cached parts, and a different recording never finds them."""
+    key = f"recording-{content}-{model}-{level}-{int(PIECE_SECONDS // 60)}m"
+    return re.sub(r"[^\w.-]+", "_", key)
 
 
 def _fallback_title(name: str) -> str:

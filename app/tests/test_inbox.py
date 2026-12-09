@@ -27,6 +27,7 @@ from gpw.inbox import (
     SettleTracker,
     cache_key,
     ensure_folders,
+    fingerprint,
     ledger_for,
     listing,
     move_unique,
@@ -40,6 +41,7 @@ from gpw.inbox import (
     retry_file,
     skip_reason,
 )
+from gpw.notes import raw_path
 from gpw.server import make_server
 from gpw.service import DictationService
 from meeting_fakes import APIConnectionError, FakeSummaryModel
@@ -295,6 +297,13 @@ def test_a_recording_becomes_a_note_and_moves_to_done(tmp_path):
     assert text.startswith("Recording: talk1.wav\nKind: presentation\nDate: 2026-11-18\nLength: 00:05:00\n\n[00:00:00]")
     assert ffmpeg.cleaned == [("talk1.wav", "light")]
     assert not [p for p in (config.work_dir / "inbox").iterdir() if p.is_dir()]  # cached parts are gone once the note is written
+    # ...but what GPT-Transcribe returned is kept beside the note, before the dictionary fix.
+    assert raw_path(result.note).read_text(encoding="utf-8") == (
+        "Raw transcript of talk1.wav: each part as gpt-transcribe returned it, before dictionary fixes.\n\n"
+        f"[00:00:00 - 00:01:58] {words_for(parts[0])}\n"
+        f"[00:01:58 - 00:04:02] {words_for(parts[1])}\n"
+        f"[00:04:02 - 00:05:00] {words_for(parts[2])}\n"
+    )
     entry = ledger_for(config).last_for("_done/talk1.wav")
     assert (entry["status"], entry["profile"], entry["note"]) == ("done", "presentation", str(result.note))
     assert steps[0] == "preparing the audio" and steps[-1] == "writing the summary"
@@ -410,6 +419,89 @@ def test_a_renamed_redrop_still_finds_its_cached_parts(tmp_path):
     assert len(engine.calls) == 2 and len(ffmpeg.cleaned) == 1
 
 
+def test_a_renamed_copy_with_a_new_time_still_resumes(tmp_path):
+    """The cache follows the content, so a re-drop under another name and modified time resumes too."""
+    ffmpeg = FakeFfmpeg()
+    proc, config = processor(tmp_path, PartEngine(fail_on=1), ffmpeg=ffmpeg, transcription={"chunk_minutes": 2})
+    failed = proc.process(drop(config.inbox_dir / "presentation", "talk1.wav"), "presentation").source
+    copy = drop(config.inbox_dir / "presentation", "Talk 1 final.wav", mtime=RECORDED + 3600)
+    assert copy.read_bytes() == failed.read_bytes() and copy.stat().st_mtime_ns != failed.stat().st_mtime_ns
+    engine = PartEngine()
+    proc.engine = engine
+    assert proc.process(copy, "presentation").status == "done"
+    assert len(engine.calls) == 2 and len(ffmpeg.cleaned) == 1 and ffmpeg.silence_calls == 1
+
+
+def test_recordings_alike_in_size_and_time_never_share_cached_parts(tmp_path):
+    """Two different recordings with the same extension, size and modified time: the second must not
+    pick up the prepped audio and the parts the first one left behind when it failed."""
+    ffmpeg = FakeFfmpeg()
+    proc, config = processor(tmp_path, PartEngine(fail_on=1), ffmpeg=ffmpeg, transcription={"chunk_minutes": 2})
+    monday = proc.process(drop(config.inbox_dir / "presentation", "monday.wav"), "presentation").source
+    assert monday.parent.name == FAILED  # its parts stay cached for its retry
+    tuesday = drop(config.inbox_dir / "presentation", "tuesday.wav", talk(amp=0.3))
+    assert tuesday.read_bytes() != monday.read_bytes()
+    assert (tuesday.stat().st_size, tuesday.stat().st_mtime_ns) == (monday.stat().st_size, monday.stat().st_mtime_ns)
+    engine = PartEngine()
+    proc.engine = engine
+    result = proc.process(tuesday, "presentation")
+    assert result.status == "done" and "source: tuesday.wav\n" in result.note.read_text(encoding="utf-8")
+    assert [name for name, _ in ffmpeg.cleaned] == ["monday.wav", "tuesday.wav"]  # its own prep
+    assert len(engine.calls) == 3  # every part of it sent; none taken from monday's cache
+    assert len([p for p in (config.work_dir / "inbox").iterdir() if p.is_dir()]) == 1  # monday's parts are still there
+
+
+def test_fingerprint_reads_samples_of_a_big_file_and_all_of_a_small_one(tmp_path):
+    data = bytes(range(256)) * 400  # 102,400 bytes
+    a, b = tmp_path / "a.m4a", tmp_path / "b (2).mp4"
+    a.write_bytes(data)
+    b.write_bytes(data)
+    assert fingerprint(a) == fingerprint(b) and len(fingerprint(a)) == 20  # small: read whole; name and type don't count
+
+    def changed(at: int) -> bytes:
+        out = bytearray(data)
+        out[at] ^= 0xFF
+        return bytes(out)
+
+    small = tmp_path / "small.m4a"
+    small.write_bytes(changed(50_000))
+    assert fingerprint(small) != fingerprint(a)
+    # Big file (more than 4 blocks of 1 KiB): blocks at the start, the end and spread between them.
+    sampled = dict(block=1024, samples=4)
+    base = fingerprint(a, **sampled)
+    for at in (0, 34_000, len(data) - 1):  # in the first, the second and the last block
+        b.write_bytes(changed(at))
+        assert fingerprint(b, **sampled) != base, at
+    b.write_bytes(changed(20_000))  # between two sampled blocks: not read
+    assert fingerprint(b, **sampled) == base
+    b.write_bytes(data + b"\0")  # a different size always counts
+    assert fingerprint(b, **sampled) != base
+
+
+def test_a_raw_transcript_that_cannot_be_saved_keeps_the_cached_parts(tmp_path, monkeypatch):
+    from gpw import notes
+
+    engine = PartEngine()
+    proc, config = processor(tmp_path, engine)
+    real = notes._write_new
+
+    def no_raw(path, text):
+        if path.name.endswith(notes.RAW_SUFFIX):
+            raise PermissionError("denied")
+        real(path, text)
+
+    monkeypatch.setattr(notes, "_write_new", no_raw)
+    result = proc.process(drop(config.inbox_dir / "bd-call", "acme.m4a", talk(30, [])), "bd-call")
+    assert (result.status, result.stage) == ("failed", "note") and result.source.parent.name == FAILED
+    assert not list(config.notes_dir.glob("**/*.md"))
+    assert [p for p in (config.work_dir / "inbox").iterdir() if p.is_dir()]  # the parts are kept
+
+    monkeypatch.setattr(notes, "_write_new", real)
+    path, profile = retry_file(config, "acme.m4a")
+    result = proc.process(path, profile)
+    assert result.status == "done" and raw_path(result.note).is_file() and len(engine.calls) == 1
+
+
 def test_a_summary_failure_retries_without_transcribing_again(tmp_path):
     engine = PartEngine()
     proc, config = processor(tmp_path, engine, model=FakeSummaryModel(error=APIConnectionError("down")))
@@ -447,10 +539,11 @@ def test_retry_can_change_the_profile_and_refuses_unknown_files(tmp_path):
     assert retry_file(config, "memo.m4a")[0] == config.inbox_dir / "memo.m4a"  # no ledger entry: meeting
 
 
-def test_cache_key_ignores_the_name_and_old_work_is_pruned(tmp_path):
-    assert cache_key(Path("a.M4A"), 10, 5, "m", "light") == cache_key(Path("b (2).m4a"), 10, 5, "m", "light")
-    assert cache_key(Path("a.m4a"), 10, 5, "m", "light") != cache_key(Path("a.m4a"), 10, 6, "m", "light")
-    assert cache_key(Path("a.m4a"), 10, 5, "m", "light") != cache_key(Path("a.m4a"), 10, 5, "m", "strong")
+def test_cache_key_follows_the_content_and_settings_and_old_work_is_pruned(tmp_path):
+    assert cache_key("0123abcd", "gpt-transcribe", "light") == "recording-0123abcd-gpt-transcribe-light-2m"
+    assert cache_key("0123abcd", "m", "light") != cache_key("0123abce", "m", "light")
+    assert cache_key("0123abcd", "m", "light") != cache_key("0123abcd", "m", "strong")
+    assert cache_key("0123abcd", "m", "light") != cache_key("0123abcd", "m2", "light")
     root = tmp_path / "work"
     (root / "old").mkdir(parents=True)
     (root / "new").mkdir()
