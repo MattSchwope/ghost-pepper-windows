@@ -317,6 +317,8 @@ Built notes:
 - Shared modules for Phase 4: `vad.py` (voice detection), `meeting_transcript.py` (turns, batching, cache), `summary.py` (profile summary with a `Title:` line), `notes.py` (front matter and note writing). The meeting profile is `app/prompts/meeting_capture.md`.
 - The app in front at start comes from AutoHotkey; starting from the tray menu skips the taskbar and takes the next app window. Teams, Zoom, Webex and the common browsers get short names in the note.
 - Processing runs on its own thread in the service. A capture stopped by Restart or Exit, or by a shutdown, is processed the next time the service starts. A capture cut off while recording waits for `gpw meeting retry` or **Retry failed meeting** in the tray menu.
+- The raw transcript is kept beside the note as `<note name>.raw.txt`: every turn as GPT-Transcribe returned it, with its track and start and end time, before dictionary fixes and echo removal, so a wrong fix or a Me line dropped as echo can be checked after the audio and `work/` are gone. It is written before they are deleted; if it can't be written the meeting fails and keeps both for a retry. It never goes into the log. Plain text, so a Markdown tool indexing the notes folder doesn't show every transcript twice.
+- The manager remembers whether a dictation is recording, so a capture started during a hands-free dictation keeps the rest of that dictation out of the Me track too.
 - `prefer:` name spellings are not applied yet: Phase 2b (PR #9) wasn't merged when this was built. Only `replace:` fixes run on meeting transcripts. The spot is marked in `MeetingProcessor.process`.
 
 ## Phase 3: Voice-edit selection

@@ -166,6 +166,7 @@ After the call:
 
 - Only the stretches with speech are sent to GPT-Transcribe, in batches, with your dictionary terms as spelling hints. Dictionary fixes are applied; light cleanup is not, so the transcript stays word for word. `openai.summary_model` writes the summary from `app/prompts/meeting_capture.md`.
 - The two audio files are deleted once the note is written, unless `meetings.keep_audio: true`.
+- Beside the note, `<same name>.raw.txt` keeps the raw transcript: every turn as GPT-Transcribe returned it, before dictionary fixes and echo removal. Look there when a fix went wrong or a line of yours is missing from the note. It is plain text, so Obsidian and other Markdown tools don't list every transcript twice.
 - If something fails (no internet, for example), the audio stays, a notice says so, and the tray menu offers **Retry failed meeting**. `gpw meeting retry "<folder>"` does the same from PowerShell, and `gpw meeting list` shows every capture and its status. Parts already transcribed are not paid for twice.
 - If the service was killed mid-call, the audio up to that moment is kept and shows as `interrupted` in `gpw meeting list`; `gpw meeting retry` turns it into a note. A capture that was stopped but not yet processed is finished the next time the service starts.
 - Restart and Exit in the tray menu ask first while a meeting is being captured, then stop it so its note is written when Ghost Pepper next runs.

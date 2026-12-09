@@ -1,10 +1,11 @@
 from datetime import date
+from pathlib import Path
 
 import pytest
 import yaml
 
 from gpw.config import PROMPT_DIR
-from gpw.notes import file_title, front_matter, render_note, unique_path, write_note
+from gpw.notes import file_title, front_matter, raw_path, render_note, unique_path, write_note
 from gpw.summary import Summary, clean_title, demote_headings, load_profile, parse_summary, summarize
 
 
@@ -77,3 +78,28 @@ def test_write_note_never_overwrites(tmp_path):
     assert a.name == "2026-11-18 1405 Q4.md" and b.name == "2026-11-18 1405 Q4 (2).md"
     assert a.read_text(encoding="utf-8") == "one" and unique_path(tmp_path / "notes", "x").name == "x.md"
     assert not list((tmp_path / "notes").glob("*.tmp"))
+
+
+def test_raw_path_sits_beside_the_note():
+    assert raw_path(Path("notes/2026-11-18 1405 v1.2 plan.md")) == Path("notes/2026-11-18 1405 v1.2 plan.raw.txt")
+
+
+def test_write_note_keeps_the_raw_transcript_beside_it(tmp_path):
+    folder = tmp_path / "notes"
+    a = write_note(folder, "2026-11-18 1405 Q4", "note one", raw="raw one")
+    b = write_note(folder, "2026-11-18 1405 Q4", "note two", raw="raw two")
+    assert (a.name, b.name) == ("2026-11-18 1405 Q4.md", "2026-11-18 1405 Q4 (2).md")
+    assert raw_path(a).read_text(encoding="utf-8") == "raw one" and raw_path(b).read_text(encoding="utf-8") == "raw two"
+    # A raw transcript left behind on its own is never written over: the pair moves to the next name.
+    (folder / "2026-11-18 1500 Call.raw.txt").write_text("older", encoding="utf-8")
+    c = write_note(folder, "2026-11-18 1500 Call", "note", raw="raw")
+    assert c.name == "2026-11-18 1500 Call (2).md" and (folder / "2026-11-18 1500 Call.raw.txt").read_text(encoding="utf-8") == "older"
+    assert not list(folder.glob("*.tmp"))
+
+
+def test_a_note_that_cannot_be_written_leaves_no_raw_transcript(tmp_path):
+    folder = tmp_path / "notes"
+    (folder / "2026-11-18 1405 Q4.md.tmp").mkdir(parents=True)  # the note's temp file can't be created
+    with pytest.raises(OSError):
+        write_note(folder, "2026-11-18 1405 Q4", "note", raw="raw")
+    assert not (folder / "2026-11-18 1405 Q4.raw.txt").exists() and not (folder / "2026-11-18 1405 Q4.md").exists()

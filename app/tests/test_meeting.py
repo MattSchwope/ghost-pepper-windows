@@ -28,6 +28,7 @@ from gpw.meeting import (
     read_meta,
 )
 from gpw.meeting_capture import CaptureError, Opened, TrackFile
+from gpw.notes import raw_path
 from gpw.server import make_server
 from gpw.service import DictationService
 from meeting_fakes import APIConnectionError, ME_WORDS, THEM_WORDS, FakeSummaryModel, ToneEngine, make_meeting
@@ -78,6 +79,50 @@ def test_two_tracks_become_a_labeled_note(tmp_path):
     meta = read_meta(folder)
     assert (meta["status"], meta["note"]) == ("done", str(result.note))
     assert not (folder / "them.wav").exists() and not (folder / "me.wav").exists() and not (folder / "work").exists()
+
+
+def test_the_raw_transcript_outlives_the_audio_and_the_cache(tmp_path):
+    """The note has dictionary fixes and no echo; beside it, every turn as GPT-Transcribe returned it."""
+    proc, config = processor(tmp_path)
+    folder = make_meeting(config.meetings_dir)
+    note = proc.process(folder).note
+    raw = raw_path(note)
+    assert raw.name == "2026-11-18 1405 Contract review Acme Kavaliro.raw.txt"
+    assert raw.read_text(encoding="utf-8") == (
+        "Raw transcript of meeting 2026-11-18 1405: each turn as gpt-transcribe returned it, "
+        "before dictionary fixes and echo removal.\n\n"
+        f"[00:00:00 - 00:00:03] Me: {ME_WORDS}\n"  # "cavaliro", as heard
+        f"[00:00:03 - 00:00:07] Them: {THEM_WORDS}\n"
+        f"[00:00:08 - 00:00:10] Me: {ME_WORDS}\n"
+        f"[00:00:11 - 00:00:14] Me: {THEM_WORDS}\n"  # the echo the note left out
+        f"[00:00:11 - 00:00:14] Them: {THEM_WORDS}\n"
+    )
+    assert not (folder / "work").exists() and not (folder / "me.wav").exists()
+
+
+def test_a_raw_transcript_that_cannot_be_saved_keeps_the_cache(tmp_path, monkeypatch):
+    """No note and no deleted cache without the raw transcript; the retry needs no new transcription."""
+    from gpw import notes
+
+    proc, config = processor(tmp_path)
+    folder = make_meeting(config.meetings_dir)
+    real = notes._write_new
+
+    def no_raw(path, text):
+        if path.name.endswith(notes.RAW_SUFFIX):
+            raise PermissionError("denied")
+        real(path, text)
+
+    monkeypatch.setattr(notes, "_write_new", no_raw)
+    result = proc.process(folder)
+    assert result.status == "failed" and read_meta(folder)["stage"] == "note"
+    assert (folder / "work").is_dir() and (folder / "me.wav").is_file() and not list(config.notes_dir.rglob("*.md"))
+
+    monkeypatch.setattr(notes, "_write_new", real)
+    engine = ToneEngine()
+    proc.engine = engine
+    result = proc.process(folder)
+    assert result.status == "done" and raw_path(result.note).is_file() and engine.calls == []
 
 
 def test_summary_gets_the_transcript_and_context(tmp_path):
@@ -170,7 +215,8 @@ def test_an_interrupted_capture_becomes_a_note(tmp_path):
 def test_no_transcript_text_or_title_in_the_log(tmp_path, caplog):
     caplog.set_level(logging.DEBUG)
     proc, config = processor(tmp_path)
-    proc.process(make_meeting(config.meetings_dir))
+    note = proc.process(make_meeting(config.meetings_dir)).note
+    assert "cavaliro" in raw_path(note).read_text(encoding="utf-8")  # in the raw transcript file, not the log
     log = caplog.text.lower()
     assert "Meeting 2026-11-18 1405: note written" in caplog.text and "echo_dropped=1" in caplog.text
     for secret in ("contract", "kavaliro", "legal", "friday", "acme"):
@@ -307,6 +353,40 @@ def test_dictation_stays_out_of_the_mic_track(manager):
     me = TrackFile(m.root / "2026-11-18 1405" / "me.wav").read(0, 10**9)
     silent = np.flatnonzero(me == 0)
     assert len(silent) == pytest.approx(0.4 * SR, abs=0.15 * SR) and me[-1] != 0
+
+
+def test_a_capture_started_mid_dictation_keeps_the_rest_of_it_out(manager, tmp_path):
+    """Hands-free dictation first, meeting capture second: the dictation still stays out of the Me track."""
+    m = manager()
+    service = DictationService(make_config(tmp_path), FakeEngine(), FakeMic(), meetings=m)
+    try:
+        service.start()  # dictation is recording; no capture yet
+        m.start()
+        assert m.capture.dictating is True
+        time.sleep(0.4)
+        assert service.stop().status == "ok"
+        assert m.capture.dictating is False
+        time.sleep(0.4)
+        m.stop()
+    finally:
+        service.close()
+    me = TrackFile(m.root / "2026-11-18 1405" / "me.wav").read(0, 10**9)
+    heard = np.flatnonzero(me)
+    assert heard.size and heard[0] >= 0.25 * SR and me[-1] != 0  # silent until the dictation ended
+
+
+def test_each_capture_starts_with_the_current_dictation_state(manager):
+    m = manager()
+    m.set_dictating(True)
+    m.set_dictating(False)
+    m.start()
+    assert m.capture.dictating is False
+    m.set_dictating(True)
+    m.stop()
+    m.start()  # the dictation is still recording when the next capture starts
+    assert m.capture.dictating is True
+    m.set_dictating(False)
+    assert m.capture.dictating is False
 
 
 def test_call_audio_only_has_no_mic_track(manager):

@@ -9,6 +9,8 @@
    so a retry pays only for what is missing.
 4. On laptop speakers the mic hears the call. A Me line that overlaps Them speech and repeats
    its words is dropped.
+5. The raw transcript (render_raw) keeps every turn as GPT-Transcribe returned it, before
+   dictionary fixes and echo removal, for the file beside the note.
 
 GPT-Transcribe has no speaker labels, so everyone on the far end is "Them".
 Shared by meeting capture (Phase 2d); Phase 4's inbox uses the same cache and batching.
@@ -280,3 +282,14 @@ def to_lines(turns: list[Turn], texts: list[str], fix: Callable[[str], str] = la
 def render_lines(lines: list[Line]) -> str:
     """`[00:12:03] Me: ...` lines, a blank line between them so Markdown keeps them apart."""
     return "\n\n".join(f"[{fmt_ts(line.start)}] {line.speaker}: {line.text}" for line in lines) + ("\n" if lines else "")
+
+
+def render_raw(turns: list[Turn], texts: list[str], heading: str, speakers: bool = True) -> str:
+    """Every turn's text as GPT-Transcribe returned it, in time order: no dictionary fixes, no echo
+    removal, nothing merged or left out, a turn that came back empty included. One line per turn,
+    `[00:12:03 - 00:12:09] Me: ...`, or without the speaker for a single-track recording."""
+    rows = [heading.strip(), ""]
+    for turn, text in sorted(zip(turns, texts), key=lambda pair: (pair[0].start, pair[0].track)):
+        speaker = f" {turn.speaker}:" if speakers else ""
+        rows.append(f"[{fmt_ts(turn.start)} - {fmt_ts(turn.end)}]{speaker} {text.strip()}".rstrip())
+    return "\n".join(rows) + "\n"
