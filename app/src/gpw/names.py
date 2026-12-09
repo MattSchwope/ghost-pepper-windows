@@ -580,8 +580,10 @@ class NameFix:
             tries.append((heard + "s", False))  # "Peggy's" may be all one name: Pegues
         best: dict[str, tuple[float, bool, str]] = {}
         for name in self._near_names:
-            if known and " " not in name and known_name(name):
-                continue  # two real first names: sounds_alike already said they differ (Sean, Shane)
+            if known and known_name(name.split()[0]):
+                # Two real first names: sounds_alike already said they differ (Sean, Shane), also
+                # inside a full name ("Alexandria Yu" is not a mumbled "Alexandra").
+                continue
             for h, keep in tries:
                 score = loose_score(h, name, known)
                 key = name.casefold()

@@ -4,7 +4,9 @@ NAME_VARIANTS: common first names, one line per name, with the spellings that so
 Two names that are both listed match only when they share a line, so Sean and Shawn match but
 Sean and Shane, or Dan and Don, never do. A name that is not listed (most surnames) is matched
 by sound and spelling instead (names.sounds_alike). Nicknames are separate names: Bill is not
-William. Add a missing spelling to its line; add a missing name as its own line.
+William. So are names said differently, even when one grew out of the other: Ann and Anna, Alex
+and Alec, Isabel and Isabella each get their own line, or the screen's spelling would replace a
+name heard right. Add a missing spelling to its line; add a missing name as its own line.
 
 COMMON_WORDS: capitalized words that are almost never a name on screen (sentence starts, UI
 labels, days and months), and words that are names only sometimes (Will, Mark, Grace). The
@@ -22,13 +24,18 @@ Adam Addam
 Adrian Adrien
 Adrienne Adriene
 Aidan Aiden Aden Aydan Ayden
-Aileen Eileen Ilene Aline
+Aileen Eileen Ilene
+Aline
 Alan Allan Allen Alen Allyn
 Alana Alanna Alannah
-Alex Alec Alek Alexx
-Alexa Alexia
+Alex Alexx
+Alec Alek
+Alexis
+Alexa
+Alexia
 Alexander Alexandar Alexzander
-Alexandra Alexandria
+Alexandra
+Alexandria
 Alicia Alisha Alysha Alesha
 Alison Allison Alyson Allyson
 Alyssa Alissa Alisa Alysa Elissa
@@ -40,7 +47,10 @@ Andrea Andria
 Andrew
 Angela
 Angelina
-Ann Anne Anna Ana
+Ann Anne
+Anna Ana
+Annie
+Anya
 Annette Annett
 Antonio
 Anthony Antony
@@ -71,8 +81,10 @@ Brendan Brenden Brendon
 Brent
 Brett Bret
 Brian Bryan Brien Bryon
-Briana Brianna Breanna Brianne Bryanna
-Bridget Bridgette Brigitte
+Briana Brianna Breanna Bryanna
+Brianne
+Bridget Bridgette
+Brigitte
 Britney Brittany Brittney Britany Brittani
 Brooke Brook
 Bruce
@@ -105,7 +117,9 @@ Chloe Khloe Cloe
 Chris Kris
 Christian Kristian Cristian Christion
 Christina Kristina Cristina Christeena
-Christine Kristine Kristin Kristen Christen Kirsten
+Christine Kristine
+Kristin Kristen Christen
+Kirsten
 Christopher Kristopher Cristopher Christofer
 Cindy Cyndi Cyndy
 Claire Clare Clair
@@ -126,13 +140,15 @@ Dale
 Dan
 Dana Dayna
 Daniel Daniël
-Danielle Daniela Daniella Danyelle
+Danielle Danyelle
+Daniela Daniella
 Danny Dannie
 Darren Darin Darrin Daren
 David
 Dawn
 Dean Deane
-Deanna Diana Dianna Deana
+Deanna Deana
+Diana Dianna
 Debbie Debby Debi Debbi
 Deborah Debra Debora Debrah
 Dennis Denis
@@ -162,7 +178,9 @@ Eric Erik Erick Eryk
 Erica Erika Ericka
 Erin Eryn Erinn
 Ethan Ethen
-Eva Ava Iva
+Eva
+Ava
+Iva
 Evan Evin
 Faith
 Felicia Phylicia Felisha
@@ -170,7 +188,8 @@ Frances
 Francis
 Frank
 Gabriel Gabriell
-Gabrielle Gabriella Gabriela
+Gabrielle
+Gabriella Gabriela
 Gary Garry
 Gail Gayle Gale
 Gene
@@ -186,12 +205,14 @@ Hailey Haley Hayley Haylee Hailee Haleigh
 Hannah Hanna Hana
 Heather
 Heidi Heide Heidy
-Helen Hellen Helene
+Helen Hellen
+Helene
 Holly Hollie Holley
 Hunter
 Ian Iain
 Isaac Issac Isaak
-Isabel Isabelle Isabella Izabella Isobel Isabell
+Isabel Isabelle Isobel Isabell
+Isabella Izabella
 Jack
 Jackson Jaxon Jaxson Jakson
 Jacob Jakob
@@ -204,7 +225,8 @@ Jane Jayne Jaine
 Janet Janette Jannette
 Janice Janis
 Jared Jarrod Jarod Jarred
-Jasmine Jasmin Jazmin Jazmine Yasmin Yasmine
+Jasmine Jasmin Jazmin Jazmine
+Yasmin Yasmine
 Jason Jayson Jasen
 Jean Gene Jeanne
 Jeff Geoff Jef
@@ -218,7 +240,8 @@ Jesse Jessie Jessy
 Jessica Jesica Jessika
 Jill Jil
 Jillian Gillian Jilian
-Joan Joanne Joann Jo-Ann
+Joan
+Joanne Joann Jo-Ann
 Jocelyn Joselyn Jocelynn Josslyn
 Jodi Jody Jodie
 Joe Jo
@@ -263,9 +286,11 @@ Leslie Lesley Lesly
 Lily Lilly Lillie Lili
 Linda Lynda
 Lindsay Lindsey Lindsy Linsey Lyndsey Lyndsay
-Lisa Leesa Liza
+Lisa Leesa
+Liza
 Logan
-Louis Lewis Luis
+Louis Lewis
+Luis
 Lucas Lukas
 Luke Luc
 Lynn Lyn Lynne Linn
@@ -277,14 +302,16 @@ Mandy Mandi Mandie
 Marc Mark Marck
 Marcus Markus Marcos Markos
 Margaret Margret
-Maria Mariah Marya
+Maria Marya
+Mariah
 Marie Mari
 Marissa Marisa Morissa
 Martin Marten
-Mary Merry Marie
+Mary Merry
 Mason Mayson
 Matt Mat
-Matthew Mathew Matthieu
+Matthew Mathew
+Matthieu
 Maxwell Maxwel
 Megan Meghan Meagan Meaghan Megann
 Melanie Melany Melony
@@ -304,8 +331,10 @@ Natalie Nathalie Natalee Nataly
 Nate
 Nathan Nathen
 Nathaniel Nathanael
-Neil Neal Niall
-Nicholas Nicolas Nickolas Niklas
+Neil Neal
+Niall
+Nicholas Nicolas Nickolas
+Niklas
 Nick Nik Nic
 Nicole Nichole Nicol Nicolle
 Noah
@@ -320,9 +349,12 @@ Patrick Patric
 Paul Paule
 Paula
 Peter Pieter
-Philip Phillip Filip Phillipe
+Philip Phillip Filip
+Phillipe
 Phyllis Phillis
-Rachel Rachael Rachelle Raquel
+Rachel Rachael
+Rachelle
+Raquel
 Ralph
 Randall Randal
 Randy Randi
@@ -347,7 +379,8 @@ Sabrina Sabrena
 Sam
 Samantha
 Samuel
-Sandra Sondra
+Sandra
+Sondra
 Sandy Sandi Sandie
 Sara Sarah Sera
 Scott Scot
@@ -366,13 +399,16 @@ Sierra Ciera Cierra
 Sofia Sophia
 Stacy Stacey Staci Stacie
 Stephanie Stefanie Stephany Stefani
-Stephen Steven Stephan Stefan Stevan
+Stephen Steven Stevan
+Stephan Stefan
 Steve Stev
 Stuart Stewart
 Summer
-Susan Suzanne Susanne Suzan
+Susan Suzan
+Suzanne Susanne
 Suzie Susie Suzy Susy
-Tamara Tamra
+Tamara
+Tamra
 Tammy Tammie Tami
 Tanya Tania Tonya
 Tara Tarah Terra
@@ -397,7 +433,8 @@ Vicki Vicky Vickie Vikki
 Victoria Viktoria
 Vincent Vinsent
 Wade
-Walter Walt
+Walter
+Walt
 Wayne Wain
 Wendy Wendi
 Will Wil
