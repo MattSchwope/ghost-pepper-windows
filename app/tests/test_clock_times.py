@@ -21,6 +21,18 @@ from gpw.clock_times import fix_clock_times
         ("Let's say 10-45 in the morning for the call.", "Let's say 10:45 in the morning for the call."),
         ("I can do 4-15 on Friday.", "I can do 4:15 on Friday."),
         ("Need to be done by 5-30.", "Need to be done by 5:30."),
+        # Count words before it, but the time itself is pinned: a.m., a time zone, "at", "11-00".
+        ("Can we meet between 10-15 and 10-45 a.m. tomorrow?", "Can we meet between 10:15 and 10:45 a.m. tomorrow?"),
+        ("Let's meet from 9-30 to 10-15 a.m.", "Let's meet from 9:30 to 10:15 a.m."),
+        ("Between 10-15 and 11-00 works for the call.", "Between 10:15 and 11:00 works for the call."),
+        ("We'll start around 10-15 Eastern tomorrow.", "We'll start around 10:15 Eastern tomorrow."),
+        (
+            "The number of people doesn't matter, let's meet at 10-15.",
+            "The number of people doesn't matter, let's meet at 10:15.",
+        ),
+        # "is" / "should be" after something that is not counted.
+        ("The meeting should be 10-15 tomorrow.", "The meeting should be 10:15 tomorrow."),
+        ("It's 10-15 tomorrow, right?", "It's 10:15 tomorrow, right?"),
     ],
 )
 def test_times_get_a_colon(heard, wanted):
@@ -54,6 +66,31 @@ def test_times_get_a_colon(heard, wanted):
     ],
 )
 def test_ranges_and_other_numbers_stay(text):
+    assert fix_clock_times(text) == (text, 0)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # The Codex finding: the count is named before the number, and "meeting" / "tomorrow" is close by.
+        "For tomorrow's meeting, the number of candidates should be 5-10.",
+        "The number of candidates, for tomorrow's meeting, should be 5-10.",
+        "For the call tomorrow, the headcount's probably 5-10.",
+        "The budget for tomorrow's call is 10-12.",
+        "The budget for tomorrow is 20-30 thousand.",
+        "At 10 a.m. the number of people is 5-10.",
+        # A count word right before the number.
+        "We need between 10-15 people for Monday's meeting.",
+        "For Monday's meeting we need between 10-15.",
+        "We expect around 10-15 tomorrow.",
+        "We'll hire up to 10-15 tomorrow.",
+        "We can take another 10-15 on Monday.",
+        "Read pages 10-12, then we meet tomorrow.",
+        # Numbers said together are judged together: the second is a count too.
+        "Grade it from 1-10 or 1-12 tomorrow.",
+    ],
+)
+def test_counts_named_before_the_number_stay(text):
     assert fix_clock_times(text) == (text, 0)
 
 
