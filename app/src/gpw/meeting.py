@@ -10,6 +10,10 @@ Statuses: recording -> stopped -> processing -> done | empty | failed. A capture
 never finished reads as "interrupted" (recording, but its process is gone); one whose processing
 was cut off reads as "stopped" and is picked up again when the service starts.
 
+The note goes to notes/meetings/<YYYY-MM-DD HHMM> <title>.md, with the raw transcript beside it as
+<same name>.raw.txt (notes.raw_path): each turn as GPT-Transcribe returned it, before dictionary
+fixes and echo removal. It is written before work/ and the audio are deleted, and never logged.
+
 MeetingManager is what the service drives from the hotkey and tray. MeetingProcessor turns a
 folder into a note and is also what `gpw meeting retry` runs.
 """
@@ -41,6 +45,7 @@ from .meeting_transcript import (
     drop_echo,
     merge_lines,
     render_lines,
+    render_raw,
     to_lines,
     transcribe_turns,
 )
@@ -292,6 +297,11 @@ class MeetingProcessor:
                 name, stats.requests, stats.cached, stats.batches, len(keywords),
                 " (dropped)" if stats.keywords_dropped else "", time.perf_counter() - t_stt,
             )
+            # Kept beside the note: the only copy of what came back once work/ is deleted.
+            raw = render_raw(turns, texts, (
+                f"Raw transcript of meeting {name}: each turn as {self.engine.model} returned it, "
+                "before dictionary fixes and echo removal."
+            ))
             # Dictionary fixes; light cleanup is not run, so the transcript stays word for word.
             # Preferred name spellings (Phase 2b's `prefer:`) join here once that lands.
             replace = dictionary.replace if dictionary else {}
@@ -331,9 +341,9 @@ class MeetingProcessor:
             }
             note = write_note(
                 self.notes_dir, f"{when:%Y-%m-%d %H%M} {file_title(summary.title)}",
-                render_note(fields, summary.title, summary.body, transcript),
+                render_note(fields, summary.title, summary.body, transcript), raw=raw,
             )
-            self._clean_up(folder)
+            self._clean_up(folder)  # only now: the raw transcript is saved beside the note
             update_meta(
                 folder, status="done", note=str(note), seconds=round(seconds, 1), stage="", error="",
                 finished=self.now().isoformat(timespec="seconds"),
@@ -354,7 +364,7 @@ class MeetingProcessor:
             return MeetingResult("failed", folder, message=f"Meeting {stage} failed: {message}")
 
     def _clean_up(self, folder: Path) -> None:
-        shutil.rmtree(folder / "work", ignore_errors=True)  # cached turn text
+        shutil.rmtree(folder / "work", ignore_errors=True)  # cached turn text, now in the .raw.txt
         if not self.config.meetings.keep_audio:
             for track in TRACKS:
                 (folder / f"{track}.wav").unlink(missing_ok=True)
@@ -397,6 +407,8 @@ class MeetingManager:
         self.first_open_wait = first_open_wait
         self._lock = threading.Lock()
         self._state_lock = threading.Lock()
+        self._dictating_lock = threading.Lock()
+        self._dictating = False  # a dictation is recording, whether or not a capture runs
         self.capture: MeetingCapture | None = None
         self.folder: Path | None = None
         self._timer: threading.Timer | None = None
@@ -460,7 +472,10 @@ class MeetingManager:
             if self.first_open_wait is not None:
                 kwargs["first_open_wait"] = self.first_open_wait
             capture = MeetingCapture(folder, self.backend(), m.capture_mic, **kwargs)
-            self.capture, self.folder = capture, folder  # before the tracks open, so dictation skips mic rescans
+            with self._dictating_lock:
+                # A hands-free dictation already recording stays out of the Me track too.
+                capture.dictating = self._dictating
+                self.capture, self.folder = capture, folder  # before the tracks open, so dictation skips mic rescans
             try:
                 capture.start()
             except Exception as exc:
@@ -514,10 +529,13 @@ class MeetingManager:
         return on
 
     def set_dictating(self, on: bool) -> None:
-        """Dictation is recording: keep it out of the Me track."""
-        capture = self.capture
-        if capture is not None:
-            capture.dictating = on
+        """Dictation is recording: keep it out of the Me track. Remembered when no capture runs, so a
+        capture started in the middle of a dictation leaves the rest of it out too."""
+        with self._dictating_lock:
+            self._dictating = on
+            capture = self.capture
+            if capture is not None:
+                capture.dictating = on
 
     # -- processing --
     def retry(self, name: str = "") -> str:

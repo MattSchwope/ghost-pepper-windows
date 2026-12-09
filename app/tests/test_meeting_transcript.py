@@ -15,6 +15,7 @@ from gpw.meeting_transcript import (
     is_echo,
     merge_lines,
     render_lines,
+    render_raw,
     to_lines,
     transcribe_turns,
     words,
@@ -160,3 +161,26 @@ def test_lines_are_ordered_labeled_and_fixed():
 
 def test_words():
     assert words("It's 5 o'clock, OK?") == ["it's", "5", "o'clock", "ok"]
+
+
+def test_render_raw_keeps_every_turn_as_it_came_back():
+    turns = [
+        Turn("them", (Span(4.0, 7.2),)),
+        Turn("me", (Span(1.0, 3.0), Span(3.5, 3.9))),
+        Turn("me", (Span(12.0, 14.0),)),  # an echo: dropped from the note, kept here
+        Turn("them", (Span(12.0, 14.0),)),
+        Turn("me", (Span(20.0, 21.0),)),  # came back empty
+    ]
+    texts = ["  Great, see you.\n", "the cavaliro deal", "see you", "see you", ""]
+    assert render_raw(turns, texts, "Raw transcript of meeting X.") == (
+        "Raw transcript of meeting X.\n\n"
+        "[00:00:01 - 00:00:03] Me: the cavaliro deal\n"
+        "[00:00:04 - 00:00:07] Them: Great, see you.\n"
+        "[00:00:12 - 00:00:14] Me: see you\n"
+        "[00:00:12 - 00:00:14] Them: see you\n"
+        "[00:00:20 - 00:00:21] Me:\n"
+    )
+    one_track = [Turn("audio", (Span(0.0, 120.0),)), Turn("audio", (Span(120.0, 200.0),))]
+    assert render_raw(one_track, ["first part", "second part"], "Raw.", speakers=False) == (
+        "Raw.\n\n[00:00:00 - 00:02:00] first part\n[00:02:00 - 00:03:20] second part\n"
+    )
