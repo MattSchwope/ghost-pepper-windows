@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Callable, Protocol
 
 from .dictionary import MAX_TERM_CHARS, DictionaryStore
-from .names import is_name_word, sounds_alike
+from .names import is_common, is_name_word, sounds_alike
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +74,11 @@ def learnable(wrong: str, right: str, sentence_start: bool) -> bool:
         return False  # 100 -> 200, 3 pm -> 4 pm: an amount, date or time edit, not a spelling
     if not any(c.isupper() or c.isdigit() for c in right):
         return False  # their -> there, affect -> effect: grammar or word choice
+    if len(right.split()) > len(wrong.split()):
+        return False  # we -> We inwe: words typed beside the pasted one, not a new spelling of it
     inner_caps = any(c.isupper() or c.isdigit() for c in right[1:])
+    if wrong.islower() and is_common(wrong) and not inner_caps:
+        return False  # system -> Systems: every later "system" would change too
     if sentence_start and not inner_caps:
         return False  # its only capital may just start the sentence
     if wrong.casefold() == right.casefold():

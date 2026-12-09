@@ -25,7 +25,8 @@ from gpw.names import (
         ("Catherine", "Katherine"), ("Catherine", "Kathryn"), ("Brian", "Bryan"), ("Jon", "John"),
         ("Steven", "Stephen"), ("Jeff", "Geoff"), ("Philip", "Phillip"), ("Sara", "Sarah"),
         ("Megan", "Meghan"), ("Caitlin", "Katelyn"), ("Zach", "Zack"), ("Marc", "Mark"),
-        ("Muhammad", "Mohammed"), ("Isabel", "Isobel"),
+        ("Muhammad", "Mohammed"), ("Isabel", "Isobel"), ("Ann", "Anne"), ("Anna", "Ana"), ("Alec", "Alek"),
+        ("Kristin", "Kristen"),
         # not in the name list: by sound and spelling
         ("Smith", "Smyth"), ("Johnson", "Jonson"), ("Peterson", "Petersen"), ("Schwope", "Shwope"),
         ("Nguyen", "Nguyan"), ("Okafor", "Okafur"), ("Kavaliro", "Cavaliro"), ("Zoë", "Zoe"),
@@ -44,6 +45,11 @@ def test_spellings_of_one_name_sound_alike(a, b):
         ("Sean", "Shane"), ("Shawn", "Shane"), ("Dan", "Don"), ("Jon", "Joan"), ("Tom", "Tim"),
         ("Aaron", "Erin"), ("Ellen", "Allen"), ("Kyle", "Kelly"), ("Kelly", "Kayla"), ("Jan", "Jen"),
         ("Bill", "William"),  # nicknames are other names
+        # one name grew out of the other, but they are said differently
+        ("Ann", "Anna"), ("Anne", "Anna"), ("Ann", "Ana"), ("Alex", "Alec"), ("Alexandra", "Alexandria"),
+        ("Alexa", "Alexia"), ("Isabel", "Isabella"), ("Christine", "Kristin"), ("Joan", "Joanne"),
+        ("Mary", "Marie"), ("Stephen", "Stefan"), ("Eva", "Ava"), ("Danielle", "Daniela"), ("Walter", "Walt"),
+        ("Annie", "Ann"), ("Alexis", "Alex"),
         ("Smith", "Smart"), ("Sun", "Sean"), ("Schmidt", "Smith"), ("Patel", "Pratt"),
         ("Karen", "Koren"), ("Davis", "Devis"), ("Dana", "Dena"), ("Mason", "Mosen"), ("Lamont", "Lambert"),
     ],
@@ -152,6 +158,42 @@ def test_weekdays_and_months_keep_their_spelling_mid_sentence():
     fix = NameFix({"Frid", "Mond", "Janu"})
     text = "Ali is good to go for Friday. Monday works, or January."
     assert fix(text) == text and fix.changed == 0
+
+
+@pytest.mark.parametrize(
+    "screen, heard",
+    [
+        # Codex review on PR #9: Ann/Anne and Anna were one line, so "Anna Smith" turned a heard Ann into Anna.
+        ("Anna Smith", "Please ask Ann about it."),
+        ("Ann Smith", "Please ask Anna about it."),
+        ("Alec Smith", "Please ask Alex about it."),
+        ("Alex Smith", "Please ask Alec about it."),
+        ("Alexandria Smith", "Please ask Alexandra about it."),
+        ("Alexandra Smith", "Please ask Alexandria about it."),
+        ("Alexandria Yu", "Please ask Alexandra about it."),  # nor through the loose pass's full names
+    ],
+)
+@pytest.mark.parametrize("zone", ["page", "near"])
+def test_a_name_said_differently_keeps_its_spelling(screen, heard, zone):
+    found = extract_names([(zone, screen)])
+    fix = NameFix(found.words, near=found.near, tiers=found.tiers, closeness=found.closeness)
+    assert fix(heard) == heard and fix.changed == 0
+
+
+@pytest.mark.parametrize(
+    "screen, heard, wanted",
+    [
+        ("Sean Smith", "Please ask Shawn about it.", "Please ask Sean about it."),
+        ("Anne Smith", "Please ask Ann about it.", "Please ask Anne about it."),
+        ("Ana Smith", "Please ask Anna about it.", "Please ask Ana about it."),
+        ("Alek Smith", "Please ask Alec about it.", "Please ask Alek about it."),
+    ],
+)
+@pytest.mark.parametrize("zone", ["page", "near"])
+def test_a_spelling_of_the_same_name_still_takes_the_screen_spelling(screen, heard, wanted, zone):
+    found = extract_names([(zone, screen)])
+    fix = NameFix(found.words, near=found.near, tiers=found.tiers, closeness=found.closeness)
+    assert fix(heard) == wanted and fix.from_screen == 1
 
 
 def test_acronyms_and_exact_matches_are_untouched():
