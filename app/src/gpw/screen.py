@@ -61,6 +61,21 @@ class CursorContext:
     after: str = field(default="", repr=False)
 
 
+_LINE_BREAKS = "\r\n\v\f  "
+
+
+def mark_line_start(before: str, at_line_start: bool) -> str:
+    """End `before` with a line break when the cursor starts a line but the break is not in it.
+
+    Chrome, Edge, the new Outlook and Teams report the break of an empty line after the cursor:
+    on the blank line under "Hi Mikel," the text before reads "Hi Mikel,", which looks like the
+    middle of a sentence (a space and a lowercase first word went in). Text ending in a space is
+    left alone: the cursor is at the start of a wrapped line, still in the sentence."""
+    if not at_line_start or not before or before[-1] in _LINE_BREAKS or before[-1].isspace():
+        return before
+    return before + "\n"
+
+
 @dataclass
 class ScreenResult:
     status: str  # ok | skipped | no_window | error | late | busy | off
@@ -355,6 +370,7 @@ FAR_CUSTOM_LANDMARKS = {"complementary", "banner", "content information", "conte
 TextPatternRangeEndpoint_Start = 0
 TextPatternRangeEndpoint_End = 1
 TextUnit_Character = 0
+TextUnit_Line = 3
 # A focused web page is not itself the text box: its text around the box (the conversation above
 # a message box) must not be read as the text around the cursor.
 WEB_FRAMEWORKS = {"chrome", "gecko"}
@@ -565,7 +581,14 @@ class UIAWindowReader:
             after.MoveEndpointByRange(end, whole, end)
         before_text = (before.GetText(chars * 4) or "")[-chars * 2:]
         after_text = (after.GetText(chars * 4) or "")[: chars * 2]
-        return CursorContext("ok", before_text, after_text)
+        try:
+            line = selection.Clone()
+            line.MoveEndpointByRange(end, selection, start)
+            line.ExpandToEnclosingUnit(TextUnit_Line)
+            at_line_start = line.CompareEndpoints(start, selection, start) == 0
+        except Exception:
+            at_line_start = False  # no line unit: keep what the characters say
+        return CursorContext("ok", mark_line_start(before_text, at_line_start), after_text)
 
     def window_parts(self, hwnd: int) -> tuple[list[tuple[str, str]], str]:
         """The window's text in zones (see node_zones), and how the focus was found:

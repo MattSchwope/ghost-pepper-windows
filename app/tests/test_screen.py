@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from gpw.screen import CursorContext, ScreenReader, skipped
+from gpw.screen import CursorContext, ScreenReader, mark_line_start, skipped
 
 SCREEN_TEXT = "From: Shawn Mulcahy\nPrivate: the salary is 180k and the start date is March 3."
 
@@ -203,3 +203,24 @@ def test_no_read_means_no_cursor(make_reader):
 
     screen, _ = make_reader(reader=Nothing(), read_cursor=True)
     assert screen.collect(screen.begin(), time.perf_counter() + 2).cursor.status == "no_window"
+
+
+@pytest.mark.parametrize(
+    "before, at_line_start, expected",
+    [
+        ("Hi Mikel,", True, "Hi Mikel,\n"),  # blank line under the greeting: Chrome left the break out
+        ("Hi Mikel,\n", True, "Hi Mikel,\n"),  # the break is already there
+        ("the plan is ", True, "the plan is "),  # start of a wrapped line: still mid-sentence
+        ("Hi Mikel,", False, "Hi Mikel,"),  # end of the line
+        ("", True, ""),  # empty box
+    ],
+)
+def test_mark_line_start(before, at_line_start, expected):
+    assert mark_line_start(before, at_line_start) == expected
+
+
+def test_a_blank_line_under_a_greeting_gets_no_space_or_lowercase():
+    from gpw.cursor_fit import fit_to_cursor
+
+    fit = fit_to_cursor("Thanks for the call.", mark_line_start("Hi Mikel,", True), "\n")
+    assert fit.text == "Thanks for the call."
