@@ -114,11 +114,12 @@ For a dictation that pasted into the wrong window, or nowhere.
 - `replace:` fixes applied after transcription, as `"heard": "Wanted"`. They ignore case and only match whole words.
 - Auto-learn (experimental, `dictionary.auto_learn`): for 15 seconds after a paste, it watches the text field. If you fix a name or acronym in the pasted text (cavaliro to Kavaliro), it saves that fix and shows a tooltip. Plain lowercase edits are never learned. It reads the field through Windows UI Automation; nothing leaves the PC.
 
-Cleanup never changes word choice:
+Cleanup never changes word choice, apart from spelling out contractions when you turn that on:
 
 - `cleanup.remove_fillers` drops um, uh and erm.
 - `cleanup.spoken_commands`: say "new line" or "new paragraph" to break the text there. "a new line of credit" stays as words.
 - `cleanup.clock_times`: the speech model writes "ten fifteen" as "10-15". This turns it into "10:15" when it reads as a time: a.m. or p.m. after it, "at" before it, or a time clue nearby such as "at 10 a.m.", "tomorrow", "Monday", "meeting" or "call". Counts stay ranges: "10-15 years", "5-10 candidates", "10-15%", "160-180k".
+- `cleanup.expand_contractions` (off by default, on in the example config) spells out contractions for a professional tone: "don't" becomes "do not", "we're" "we are", "it's been" "it has been". `cleanup.keep_contractions` lists the ones that stay ("I'm" by default). Possessives (Dana's) never change, and a question such as "why don't we meet?" keeps its contraction. This is the one cleanup rule that changes word choice.
 - `cleanup.ai_pass` (off by default) adds a text-model pass for punctuation and false starts. It adds a round trip, and its answer is thrown away if it changed, added or reordered a word.
 
 ### Snippets

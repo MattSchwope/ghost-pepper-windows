@@ -154,3 +154,11 @@ def test_clock_times_run_after_dictionary_fixes_and_can_be_turned_off():
     assert on.clock_times == 2
     off = clean_dictation(raw, {}, times=False)
     assert "10-15 or 10-20" in off.text and off.clock_times == 0
+
+
+def test_contractions_spelled_out_only_when_asked():
+    raw = "Um, we don't have it, but I'm on it."
+    assert clean_dictation(raw, {}).text == "We don't have it, but I'm on it."
+    result = clean_dictation(raw, {}, contractions=["I'm"])
+    assert result.text == "We do not have it, but I'm on it."
+    assert result.contractions == 1
