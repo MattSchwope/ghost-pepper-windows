@@ -34,6 +34,14 @@ def test_locate_finds_the_last_run_even_when_glued():
         ("3 pm", "4 PM", False, False),  # a time edit
         ("five", "5", False, False),  # no letters left
         ("b52", "B-52", False, True),  # same digits, new spelling
+        ("we", "We inwe", False, False),  # typed "We in" against a pasted "we": added words
+        ("poly", "Poly with you", False, False),  # added words
+        ("miami", "I am", False, False),  # added words
+        ("system", "Systems", False, False),  # a common word with a plain capital
+        ("we", "We", False, False),
+        ("Mark", "Marc", False, True),  # a capitalized name still learns (goes to prefer:)
+        ("sore", "SOAR", False, True),  # inner capitals prove an acronym
+        ("kava leero", "Kavaliro", False, True),  # fewer words is fine
     ],
 )
 def test_learnable(wrong, right, start, ok):
@@ -79,6 +87,12 @@ def test_find_corrections_needs_the_paste_in_the_first_read():
 
 def test_find_corrections_skips_words_glued_to_typed_text():
     assert find_corrections("cavaliro called", "Note:cavaliro called", "Note:Kavaliro called") == []
+
+
+def test_find_corrections_ignores_words_typed_against_a_pasted_word():
+    pasted = "I think we should call Dana."
+    # "We in" typed with no space before the pasted "we": not a respelling of "we"
+    assert find_corrections(pasted, pasted, "I think We inwe should call Dana.") == []
 
 
 class FakeField:
