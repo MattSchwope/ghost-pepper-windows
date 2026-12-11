@@ -17,6 +17,11 @@ Zones (closest to the cursor first, see UIAWindowReader.window_parts):
   page   everything else, in rings by how far out from the focus it sits.
   far    toolbars, menus, tab strips, folder trees, nav bars, sidebars and page banners.
 Only counts per zone are logged, never the names or the text.
+
+The same read takes the few characters on each side of the cursor first (CursorContext), for
+cursor_fit: no capital or period when you add words mid-sentence. It is published on its own, so
+a names read that misses the deadline still leaves the cursor. Same skip list; password fields
+give status password and no text. That text is never logged, stored or sent either.
 """
 
 from __future__ import annotations
@@ -27,11 +32,12 @@ import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Callable, Protocol
 
 from .autolearn import process_name
 from .config import SCREEN_NAMES_SKIP
+from .cursor_fit import CONTEXT_CHARS
 from .names import ZONES, ScreenNames, extract_names
 
 logger = logging.getLogger(__name__)
@@ -45,12 +51,39 @@ DEFAULT_SKIP = SCREEN_NAMES_SKIP
 
 
 @dataclass
+class CursorContext:
+    """The characters on each side of the cursor in the focused text box, read at key down.
+    Memory only: never logged, stored or sent, and left out of repr."""
+
+    # ok | none (no text box UI Automation can read) | password | skipped | no_window | off | busy | late | error
+    status: str
+    before: str = field(default="", repr=False)
+    after: str = field(default="", repr=False)
+
+
+_LINE_BREAKS = "\r\n\v\f  "
+
+
+def mark_line_start(before: str, at_line_start: bool) -> str:
+    """End `before` with a line break when the cursor starts a line but the break is not in it.
+
+    Chrome, Edge, the new Outlook and Teams report the break of an empty line after the cursor:
+    on the blank line under "Hi Mikel," the text before reads "Hi Mikel,", which looks like the
+    middle of a sentence (a space and a lowercase first word went in). Text ending in a space is
+    left alone: the cursor is at the start of a wrapped line, still in the sentence."""
+    if not at_line_start or not before or before[-1] in _LINE_BREAKS or before[-1].isspace():
+        return before
+    return before + "\n"
+
+
+@dataclass
 class ScreenResult:
     status: str  # ok | skipped | no_window | error | late | busy | off
     app: str = ""
     names: ScreenNames = field(default_factory=ScreenNames)
     seconds: float = 0.0
     focus: str = ""  # field | caret | page | none (see UIAWindowReader.window_parts); "" if not known
+    cursor: CursorContext = field(default_factory=lambda: CursorContext("off"))
 
     @property
     def found(self) -> int:
@@ -69,6 +102,23 @@ class Window(Protocol):
 
 class WindowReader(Protocol):
     def foreground(self) -> Window | None: ...
+
+
+@dataclass
+class PendingRead:
+    """A read begun at key down: the names, and the cursor, which is read first and ready sooner."""
+
+    names: Future
+    cursor: Future
+
+
+def _cursor_of(future: Future) -> CursorContext:
+    if not future.done():
+        return CursorContext("late")
+    try:
+        return future.result(timeout=0)
+    except Exception:
+        return CursorContext("error")
 
 
 def skipped(app: str, title: str, skip: list[str] | tuple[str, ...]) -> bool:
@@ -94,10 +144,15 @@ class ScreenReader:
         reader_factory: Callable[[], WindowReader],
         skip: list[str] | tuple[str, ...] = DEFAULT_SKIP,
         max_names: int = 30,
+        *,
+        read_names: bool = True,
+        read_cursor: bool = False,
     ) -> None:
         self.reader_factory = reader_factory
         self.skip = list(skip)
         self.max_names = max_names
+        self.read_names = read_names
+        self.read_cursor = read_cursor
         self.available = True
         self._reader: WindowReader | None = None
         self._executor: ThreadPoolExecutor | None = None
@@ -130,32 +185,60 @@ class ScreenReader:
                 self._executor.shutdown(wait=False, cancel_futures=True)
                 self._executor = None
 
-    def begin(self) -> Future | None:
-        """Start reading the focused window. None if screen names are off or a read is still running."""
+    def begin(self) -> PendingRead | None:
+        """Start reading the focused window. None if UI Automation is off or a read is still running."""
         if not self.available:
             return None
         with self._lock:
             if self._running is not None and not self._running.done():
                 return None
-            self._running = self._ensure_executor().submit(self._read)
-            return self._running
+            cursor: Future = Future()
+            self._running = self._ensure_executor().submit(self._read, cursor)
+            return PendingRead(self._running, cursor)
 
-    def collect(self, future: Future | None, deadline: float) -> ScreenResult:
-        """The read's result if it is done by `deadline` (time.perf_counter()), else status late."""
-        if future is None:
-            return ScreenResult("busy" if self.available else "off")
+    def collect(self, pending: PendingRead | None, deadline: float) -> ScreenResult:
+        """The read's result if it is done by `deadline` (time.perf_counter()), else status late.
+        The cursor comes with it whenever its part of the read is done, even when the names are late."""
+        if pending is None:
+            status = "busy" if self.available else "off"
+            return ScreenResult(status, cursor=CursorContext(status))
         try:
-            return future.result(timeout=max(0.0, deadline - time.perf_counter()))
+            result = pending.names.result(timeout=max(0.0, deadline - time.perf_counter()))
         except FutureTimeout:
-            return ScreenResult("late")
+            result = ScreenResult("late")
         except Exception as exc:  # the read itself failed
             logger.error("Screen names read failed (%s)", type(exc).__name__)
-            return ScreenResult("error")
+            result = ScreenResult("error")
+        # A copy: the finished future (kept to spot a read still running) never holds the cursor text.
+        return replace(result, cursor=_cursor_of(pending.cursor))
 
-    def _read(self) -> ScreenResult:
+    def _read(self, cursor: Future) -> ScreenResult:
+        def publish(context: CursorContext) -> None:
+            if not cursor.done():
+                cursor.set_result(context)
+
+        try:
+            return self._read_window(publish)
+        finally:
+            publish(CursorContext("error"))  # only if the read failed before the cursor was published
+
+    def _read_cursor(self, window: Window) -> CursorContext:
+        if not self.read_cursor:
+            return CursorContext("off")
+        read = getattr(window, "cursor", None)
+        if read is None:
+            return CursorContext("none")
+        try:
+            return read()
+        except Exception as exc:
+            logger.debug("Cursor: could not read %s (%s)", window.app, type(exc).__name__)
+            return CursorContext("error")
+
+    def _read_window(self, publish: Callable[[CursorContext], None]) -> ScreenResult:
         started = time.perf_counter()
         reader = self._reader
         if reader is None:
+            publish(CursorContext("off"))
             return ScreenResult("off")
         try:
             window = reader.foreground()
@@ -163,9 +246,14 @@ class ScreenReader:
             logger.debug("Screen names: no foreground window (%s)", type(exc).__name__)
             window = None
         if window is None:
+            publish(CursorContext("no_window"))
             return ScreenResult("no_window", seconds=time.perf_counter() - started)
         if skipped(window.app, window.title, self.skip):
+            publish(CursorContext("skipped"))
             return ScreenResult("skipped", app=window.app, seconds=time.perf_counter() - started)
+        publish(self._read_cursor(window))
+        if not self.read_names:
+            return ScreenResult("off", app=window.app, seconds=time.perf_counter() - started)
         try:
             parts = window.parts() if hasattr(window, "parts") else [("page", window.text())]
         except Exception as exc:
@@ -267,6 +355,7 @@ def assemble_parts(nodes: list[Node], zones: list[tuple[str, int]]) -> list[tupl
 UIA_RuntimeIdPropertyId = 30000
 UIA_IsTextPatternAvailablePropertyId = 30040
 UIA_ValueValuePropertyId = 30045
+UIA_ValueIsReadOnlyPropertyId = 30046
 UIA_LandmarkTypePropertyId = 30157
 UIA_LocalizedLandmarkTypePropertyId = 30158
 UIA_DocumentControlTypeId = 50030
@@ -278,6 +367,14 @@ UIA_NavigationLandmarkTypeId = 80004
 UIA_SearchLandmarkTypeId = 80005
 UIA_CustomLandmarkTypeId = 80000
 FAR_CUSTOM_LANDMARKS = {"complementary", "banner", "content information", "contentinfo"}
+TextPatternRangeEndpoint_Start = 0
+TextPatternRangeEndpoint_End = 1
+TextUnit_Character = 0
+TextUnit_Line = 3
+# A focused web page is not itself the text box: its text around the box (the conversation above
+# a message box) must not be read as the text around the cursor.
+WEB_FRAMEWORKS = {"chrome", "gecko"}
+BOX_SEARCH_DEPTH = 12  # levels to climb from the caret to the text box holding it
 
 
 class UIAWindow:
@@ -294,6 +391,9 @@ class UIAWindow:
 
     def text(self) -> str:
         return "\n".join(text for _, text in self.parts())
+
+    def cursor(self) -> CursorContext:
+        return self._reader.cursor_context(CONTEXT_CHARS)
 
 
 class UIAWindowReader:
@@ -384,6 +484,111 @@ class UIAWindowReader:
         except Exception:
             caret_id = None  # no caret (nothing being typed), or no TextPattern2
         return focus_id, (caret_id if caret_id != focus_id else None)
+
+    # -- the text around the cursor --
+
+    def _text_pattern(self, element: object) -> object | None:
+        m = self._m
+        try:
+            pattern = element.GetCurrentPattern(m.UIA_TextPatternId)
+            return pattern.QueryInterface(m.IUIAutomationTextPattern) if pattern else None
+        except Exception:
+            return None
+
+    def _selection(self, element: object, pattern: object) -> object | None:
+        """The selected range (what a paste replaces), or the caret when there is no selection."""
+        m = self._m
+        try:
+            ranges = pattern.GetSelection()
+            if ranges is not None and ranges.Length > 0:
+                return ranges.GetElement(0)
+        except Exception:
+            pass
+        try:
+            pattern2 = element.GetCurrentPattern(m.UIA_TextPattern2Id)
+            if pattern2:
+                _, caret = pattern2.QueryInterface(m.IUIAutomationTextPattern2).GetCaretRange()
+                return caret
+        except Exception:
+            pass
+        return None
+
+    def _editable(self, element: object) -> bool:
+        try:
+            if element.CurrentControlType == UIA_EditControlTypeId:
+                return True
+            return element.GetCurrentPropertyValue(UIA_ValueIsReadOnlyPropertyId) is False
+        except Exception:
+            return False
+
+    def _text_box(self, focused: object) -> tuple[object, object] | None:
+        """(element, its TextPattern) for the text box holding the cursor, or None."""
+        pattern = self._text_pattern(focused)
+        if pattern is None:
+            return None
+        if focused.CurrentControlType != UIA_DocumentControlTypeId:
+            return focused, pattern  # an edit field: the focus is the box
+        # A focused document: Word or an Outlook message is the box itself. Chrome often reports
+        # the whole web page as focused; the box is then the editable element around the caret.
+        selection = self._selection(focused, pattern)
+        element = selection.GetEnclosingElement() if selection is not None else None
+        walker = self._uia.ControlViewWalker
+        for _ in range(BOX_SEARCH_DEPTH):
+            if element is None or self._uia.CompareElements(element, focused):
+                break
+            if self._editable(element):
+                inner = self._text_pattern(element)
+                if inner is not None:
+                    return element, inner
+            element = walker.GetParentElement(element)
+        if (focused.CurrentFrameworkId or "").casefold() in WEB_FRAMEWORKS:
+            return None
+        return focused, pattern
+
+    def cursor_context(self, chars: int = CONTEXT_CHARS) -> CursorContext:
+        """Up to `chars` characters on each side of the cursor (around the selection, if any),
+        never past the ends of the text box. Status none when the focus is no text box UI
+        Automation can read, password for a password field."""
+        focused = self._uia.GetFocusedElement()
+        if focused is None:
+            return CursorContext("none")
+        return self.context_at(focused, chars)
+
+    def context_at(self, focused: object, chars: int = CONTEXT_CHARS) -> CursorContext:
+        """cursor_context for a given focused element."""
+        if focused.CurrentIsPassword:
+            return CursorContext("password")
+        box = self._text_box(focused)
+        if box is None:
+            return CursorContext("none")
+        element, pattern = box
+        if element.CurrentIsPassword:
+            return CursorContext("password")
+        selection = self._selection(element, pattern)
+        if selection is None:
+            return CursorContext("none")
+        start, end = TextPatternRangeEndpoint_Start, TextPatternRangeEndpoint_End
+        whole = pattern.DocumentRange
+        before = selection.Clone()
+        before.MoveEndpointByRange(end, selection, start)
+        before.MoveEndpointByUnit(start, TextUnit_Character, -chars)
+        if before.CompareEndpoints(start, whole, start) < 0:
+            before.MoveEndpointByRange(start, whole, start)
+        after = selection.Clone()
+        after.MoveEndpointByRange(start, selection, end)
+        after.MoveEndpointByUnit(end, TextUnit_Character, chars)
+        if after.CompareEndpoints(end, whole, end) > 0:
+            after.MoveEndpointByRange(end, whole, end)
+        before_text = (before.GetText(chars * 4) or "")[-chars * 2:]
+        after_text = (after.GetText(chars * 4) or "")[: chars * 2]
+        try:
+            line = selection.Clone()
+            line.MoveEndpointByRange(end, selection, start)
+            line.ExpandToEnclosingUnit(TextUnit_Line)
+            at_line_start = line.CompareEndpoints(start, selection, start) == 0
+        except Exception:
+            at_line_start = False  # no line unit: keep what the characters say
+        return CursorContext("ok", mark_line_start(before_text, at_line_start), after_text)
 
     def window_parts(self, hwnd: int) -> tuple[list[tuple[str, str]], str]:
         """The window's text in zones (see node_zones), and how the focus was found:

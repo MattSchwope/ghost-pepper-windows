@@ -11,8 +11,8 @@ import pytest
 
 from gpw.dictionary import DictionaryStore
 from gpw.screen import ScreenReader
-from test_screen import FakeWindow, FakeWindowReader
-from test_service import FakeEngine, FakeLearner, latency_records, make_service  # noqa: F401 - fixture
+from test_screen import CursorWindow, FakeWindow, FakeWindowReader
+from test_service import SIGNATURE, FakeEngine, FakeLearner, latency_records, make_service, snippet_store  # noqa: F401
 
 PRIVATE = "Private: the salary is 180k and the start date is March 3."
 SCREEN = f"Inbox - Outlook\nFrom: Shawn Mulcahy <smulcahy@contoso.com>\nTo: Matt\nHi Matt,\n{PRIVATE}\nKelli Nguyen agreed."
@@ -20,9 +20,9 @@ HEARD = "Tell Sean Mulcahey that Kelly Nguyen is in."
 PASTED = "Tell Shawn Mulcahy that Kelli Nguyen is in."
 
 
-def screen_reader(window=None, skip=()):
+def screen_reader(window=None, skip=(), **options):
     fake = FakeWindowReader(window or FakeWindow(text=SCREEN))
-    return ScreenReader(lambda: fake, list(skip))
+    return ScreenReader(lambda: fake, list(skip), **options)
 
 
 def dictate(service):
@@ -242,3 +242,104 @@ def test_recruiter_logs_how_the_focus_was_found(make_service, caplog, focus_on, 
     assert f"app=chrome.exe focus={how} found=" in caplog.text
     service.pasted(result.dictation_id, 1500, 40, True)
     assert latency_records(service)[-1]["screen_focus"] == how
+
+
+# -- fitting the dictation to the cursor (cursor_fit) --
+
+
+def cursor_reader(before="This is", after=" of the plan", status="ok", text=SCREEN, **options):
+    return screen_reader(CursorWindow(before, after, status, text=text), read_cursor=True, **options)
+
+
+def test_words_added_mid_sentence_paste_without_capital_or_period(make_service, caplog, tmp_path):
+    caplog.set_level(logging.DEBUG)
+    service = make_service(engine=FakeEngine(text="A big part."), screen=cursor_reader())
+    result = dictate(service)
+    assert result.status == "ok" and result.text == " a big part"
+    service.pasted(result.dictation_id, 1500, 40, True)
+    service.wait_for_background()
+    record = latency_records(service)[-1]
+    assert record["cursor"] == "ok" and record["fit"] == "lower,no_period,space_before"
+    assert "cursor=ok fit=lower,no_period,space_before" in caplog.text
+    # The text around the cursor is never logged or written anywhere.
+    on_disk = "".join(
+        path.read_text(encoding="utf-8", errors="ignore") for path in tmp_path.rglob("*") if path.is_file()
+        and path.suffix in (".md", ".jsonl", ".log", ".txt", ".yaml")
+    )
+    assert "This is" not in caplog.text and "of the plan" not in caplog.text
+    assert "This is" not in on_disk and "of the plan" not in on_disk
+    # The recent list and paste_last get the words without the space added for this spot.
+    assert service.recent.newest_first()[0].text == "a big part"
+
+
+def test_names_on_screen_and_dictionary_terms_keep_their_capital(make_service, tmp_path):
+    screen = cursor_reader("ask", " about it", text="From: Zorblax Quentin\nHi Matt")
+    service = make_service(engine=FakeEngine(text="Zorblax maybe."), screen=screen)
+    assert dictate(service).text == " Zorblax maybe"
+
+    path = tmp_path / "words.yaml"
+    path.write_text("terms: [Kavaliro]\n", encoding="utf-8")
+    service = make_service(engine=FakeEngine(text="Kavaliro staff."), dictionary=DictionaryStore(path),
+                           screen=cursor_reader("ask", " about it", text="Hi"))
+    assert dictate(service).text == " Kavaliro staff"
+
+
+def test_a_dictionary_fix_keeps_its_capital_mid_sentence(make_service, tmp_path):
+    # Codex on #13: a replace: value with no terms: entry lost its capital ("big Sky is hiring").
+    path = tmp_path / "words.yaml"
+    path.write_text('replace:\n  "big skye": "Big Sky"\n', encoding="utf-8")
+    service = make_service(engine=FakeEngine(text="Big skye is hiring."), dictionary=DictionaryStore(path),
+                           screen=cursor_reader("I heard ", " now", text="Hi"))
+    assert dictate(service).text == "Big Sky is hiring"
+
+
+def test_start_of_a_sentence_pastes_a_full_sentence(make_service):
+    service = make_service(engine=FakeEngine(text="Next we ship."), screen=cursor_reader("Done. ", ""))
+    assert dictate(service).text == "Next we ship."
+
+
+def test_an_unread_cursor_drops_the_period_on_short_dictations(make_service):
+    service = make_service(engine=FakeEngine(text="Sounds good."), screen=cursor_reader(status="password"))
+    result = dictate(service)
+    assert result.text == "Sounds good"
+    service.pasted(result.dictation_id, 1500, 40, True)
+    record = latency_records(service)[-1]
+    assert record["cursor"] == "password" and record["fit"] == "short"
+
+    longer = make_service(engine=FakeEngine(text="This one is longer."), screen=cursor_reader(status="none"))
+    assert dictate(longer).text == "This one is longer."
+
+
+def test_cursor_read_with_screen_names_off(make_service):
+    engine = FakeEngine(text="A big part.")
+    service = make_service(engine=engine, screen=cursor_reader(read_names=False))
+    assert dictate(service).text == " a big part"
+    assert engine.calls[0]["keywords"] == ["Kavaliro", "SOCOM"]  # no names read, none sent
+    health = service.health()
+    assert health["screen_names"] is False and health["fit_to_cursor"] is True
+
+
+def test_fit_to_cursor_off_pastes_as_transcribed(make_service):
+    service = make_service(engine=FakeEngine(text="A big part."), screen=cursor_reader(),
+                           dictation={"fit_to_cursor": False})
+    result = dictate(service)
+    assert result.text == "A big part."
+    service.pasted(result.dictation_id, 1500, 40, True)
+    assert "cursor" not in latency_records(service)[-1]
+
+
+def test_snippets_paste_exactly_as_written(make_service, snippet_store):
+    service = make_service(engine=FakeEngine(text="Insert signature."), snippets=snippet_store,
+                           screen=cursor_reader())
+    assert dictate(service).text == SIGNATURE
+
+
+def test_fit_settings_parse(tmp_path):
+    from test_service import make_config
+
+    d = make_config(tmp_path).dictation
+    assert d.fit_to_cursor is True and d.short_no_period_words == 3
+    d = make_config(tmp_path, dictation={"fit_to_cursor": False, "short_no_period_words": 0}).dictation
+    assert d.fit_to_cursor is False and d.short_no_period_words == 0
+    with pytest.raises(ValueError, match="short_no_period_words"):
+        make_config(tmp_path, dictation={"short_no_period_words": -1})

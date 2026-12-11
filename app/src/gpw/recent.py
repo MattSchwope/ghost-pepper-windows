@@ -29,7 +29,7 @@ _ESCAPES = {"\\": "\\\\", "\t": "\\t", "\n": "\\n", "\r": "\\r"}
 @dataclass(frozen=True)
 class RecentDictation:
     when: datetime
-    text: str  # exactly what was pasted: what the copy button puts on the clipboard
+    text: str  # what was pasted, less any space added to fit the cursor: what the copy button puts on the clipboard
     label: str = ""  # shown instead of the text, such as "[snippet: signature]"
     app: str = ""  # the program it was pasted into, such as "OUTLOOK"; "" when unknown
     dictation_id: int = 0  # 0 for entries refilled from the daily log

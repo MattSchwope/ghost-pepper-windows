@@ -58,6 +58,9 @@ class DictationConfig:
     prewarm_connection: bool = True
     screen_names: bool = True  # Phase 2b: spell names the way the focused window shows them
     screen_names_skip: tuple[str, ...] = SCREEN_NAMES_SKIP
+    # Mid-sentence, paste without the capital and the period (cursor_fit.py). Same skip list.
+    fit_to_cursor: bool = True
+    short_no_period_words: int = 3  # where the cursor cannot be read, no period on dictations this short; 0 = off
 
     @property
     def max_seconds(self) -> float:
@@ -143,6 +146,13 @@ def _prep_level(value: Any, setting: str) -> str:
     return value
 
 
+def _not_negative(value: Any, setting: str) -> int:
+    number = int(value)
+    if number < 0:
+        raise ValueError(f"{setting} must be 0 or more; got {value}")
+    return number
+
+
 def _positive(value: Any, setting: str, cast: type = int) -> Any:
     number = cast(value)
     if number <= 0:
@@ -223,6 +233,10 @@ def parse_dictation(raw: dict[str, Any]) -> DictationConfig:
         screen_names=bool(raw.get("screen_names", d.screen_names)),
         screen_names_skip=(
             tuple(_str_list(raw["screen_names_skip"])) if raw.get("screen_names_skip") is not None else d.screen_names_skip
+        ),
+        fit_to_cursor=bool(raw.get("fit_to_cursor", d.fit_to_cursor)),
+        short_no_period_words=_not_negative(
+            raw.get("short_no_period_words", d.short_no_period_words), "dictation.short_no_period_words"
         ),
     )
 
