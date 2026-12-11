@@ -33,6 +33,7 @@ from typing import Callable, Protocol
 from .autolearn import process_name
 from .config import SCREEN_NAMES_SKIP
 from .names import ZONES, ScreenNames, extract_names
+from .uia import load_uia
 
 logger = logging.getLogger(__name__)
 
@@ -307,8 +308,7 @@ class UIAWindowReader:
             comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)
         except OSError:
             pass
-        comtypes.client.GetModule("UIAutomationCore.dll")
-        from comtypes.gen import UIAutomationClient as uia
+        uia = load_uia()
 
         self._m = uia
         self._uia = comtypes.client.CreateObject(uia.CUIAutomation, interface=uia.IUIAutomation)

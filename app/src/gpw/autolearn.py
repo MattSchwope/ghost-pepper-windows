@@ -24,6 +24,7 @@ from typing import Callable, Protocol
 
 from .dictionary import MAX_TERM_CHARS, DictionaryStore
 from .names import is_common, is_name_word, sounds_alike
+from .uia import load_uia
 
 logger = logging.getLogger(__name__)
 
@@ -350,8 +351,7 @@ class UIAReader:
             comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)
         except OSError:
             pass  # importing comtypes on this thread already joined it to COM; that works for reads too
-        comtypes.client.GetModule("UIAutomationCore.dll")
-        from comtypes.gen import UIAutomationClient as uia_module
+        uia_module = load_uia()
 
         self._module = uia_module
         self._uia = comtypes.client.CreateObject(uia_module.CUIAutomation, interface=uia_module.IUIAutomation)
