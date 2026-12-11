@@ -160,3 +160,15 @@ def test_snippets_path_defaults_to_the_data_folder_and_can_move(tmp_path):
     assert parse_config({"app": {"data_dir": str(data)}}).snippets_path == data / "snippets.yaml"
     moved = parse_config({"app": {"data_dir": str(data)}, "snippets": {"path": str(tmp_path / "shared.yaml")}})
     assert moved.snippets_path == tmp_path / "shared.yaml"
+
+
+def test_contractions_are_opt_in_and_on_in_the_example_config():
+    off = parse_config({})
+    assert off.cleanup.expand_contractions is False and off.cleanup.keep_contractions == ("I'm",)
+    example = load_config(Path("app/config.example.yaml"))
+    assert example.cleanup.expand_contractions is True and example.cleanup.keep_contractions == ("I'm",)
+    on = parse_config({"cleanup": {"expand_contractions": True, "keep_contractions": "I'm, let's"}})
+    assert on.cleanup.keep_contractions == ("I'm", "let's")
+    assert parse_config({"cleanup": {"keep_contractions": None}}).cleanup.keep_contractions == ()
+    with pytest.raises(ValueError, match="keep_contractions"):
+        parse_config({"cleanup": {"keep_contractions": 5}})
