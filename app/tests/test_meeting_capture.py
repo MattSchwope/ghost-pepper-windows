@@ -359,6 +359,33 @@ def test_an_output_that_hangs_does_not_hold_up_the_rest(tmp_path, fast):
     assert [p.name for p in (tmp_path / "m").glob("them*.wav")] == ["them-2.wav"]
 
 
+def test_no_output_is_added_once_the_capture_has_stopped(tmp_path, fast):
+    """Listing the devices hangs past the stop and then finds a new headset: it must not start recording."""
+    listing, release = threading.Event(), threading.Event()
+
+    class SlowToList(FakeBackend):
+        def outputs(self):
+            if "Headset" in self.connected:
+                listing.set()
+                release.wait(20)
+            return super().outputs()
+
+    backend = SlowToList(values={"Headset": 0.5})
+    capture = call(tmp_path, backend)
+    capture.start()
+    speakers = capture.outputs["Speakers"]
+    until(lambda: speakers.seconds > 0.2)
+    backend.connected.append("Headset")
+    assert listing.wait(5)
+    started = time.monotonic()
+    capture.stop(timeout=1.0)
+    assert time.monotonic() - started < 1.5
+    assert not speakers._thread.is_alive() and not capture.me._thread.is_alive()  # told to stop at once
+    release.set()
+    capture._watcher.join(5)
+    assert not capture._watcher.is_alive() and list(capture.outputs) == ["Speakers"]
+
+
 def test_me_follows_the_call_to_the_headset_mic_and_back(tmp_path, fast):
     backend = FakeBackend()
     capture = call(tmp_path, backend)

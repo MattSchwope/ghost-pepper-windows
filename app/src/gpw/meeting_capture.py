@@ -500,6 +500,7 @@ class MeetingCapture:
         self._problems: dict[str, str] = {}
         self._looked = threading.Event()
         self._stop = threading.Event()
+        self._adding = threading.Lock()  # held to add an output and to stop, so none is added after a stop
         self._watcher: threading.Thread | None = None
 
     def start(self) -> None:
@@ -578,8 +579,11 @@ class MeetingCapture:
             name, open_device, self.folder / f"{name}.wav", self.t0, wait_for_sound=True, clock=self.clock,
             sample_rate=self.sample_rate, thread_init=self.thread_init,
         )
-        self.outputs = {**self.outputs, device_id: track}
-        track.start()
+        with self._adding:
+            if self._stop.is_set():  # listing the devices took longer than the capture lasted
+                return
+            self.outputs = {**self.outputs, device_id: track}
+            track.start()
 
     # -- results --
     def _tracks(self) -> list[TrackRecorder]:
@@ -588,13 +592,14 @@ class MeetingCapture:
     def stop(self, timeout: float = 5.0) -> float:
         length = self.elapsed()
         deadline = time.monotonic() + timeout
-        self._stop.set()
-        if self._watcher is not None:  # first, so no output is added after the others are told to stop
-            self._watcher.join(timeout)
-        for track in self._tracks():
+        with self._adding:
+            self._stop.set()
+        for track in self._tracks():  # complete: no output can be added any more
             track.request_stop()
         for track in self._tracks():
             track.join(max(0.1, deadline - time.monotonic()))
+        if self._watcher is not None:  # last: listing the devices can hang, and it records nothing
+            self._watcher.join(max(0.1, deadline - time.monotonic()))
         for track in self._tracks():
             if track.device_name:
                 logger.info("Meeting %s track closed: %s sound=%.0fs", track.name, track.device_name, track.loud_seconds)
