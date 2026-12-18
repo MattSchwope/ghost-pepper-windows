@@ -2,7 +2,8 @@
 
     files.meetings/<YYYY-MM-DD HHMM>/
         capture.json   status, times, the app in front at start; never any transcript text
-        them.wav       the call (speaker loopback), written while it records
+        them.wav       the call (speaker loopback), written while it records; them-2.wav and so on
+                       when sound played on more than one speaker or headset
         me.wav         your mic, unless meetings.capture_mic is false
         work/          finished turns while processing, so a retry pays only for what is missing
 
@@ -37,7 +38,7 @@ from .config import AppConfig
 from .dictionary import DictionaryStore, apply_replacements
 from .engines import estimate_cost
 from .longform import ChunkCache, Engine, fmt_ts
-from .meeting_capture import TRACKS, Backend, CaptureError, MeetingCapture, TrackFile, com_thread_init
+from .meeting_capture import TRACKS, Backend, CaptureError, MeetingCapture, com_thread_init, open_track, track_paths
 from .meeting_transcript import (
     SPEAKERS,
     build_turns,
@@ -65,6 +66,11 @@ APP_LABELS = {
     "slack.exe": "Slack", "discord.exe": "Discord",
     "chrome.exe": "Chrome", "msedge.exe": "Edge", "firefox.exe": "Firefox", "brave.exe": "Brave",
     "opera.exe": "Opera", "arc.exe": "Arc", "vivaldi.exe": "Vivaldi",
+}
+# The Me track moves to the mic one of these is using. Only call apps: a recorder such as OBS holds a
+# mic open whether or not it is the one being talked into.
+CALL_PROGRAMS = frozenset(APP_LABELS) | {
+    "msedgewebview2.exe", "signal.exe", "whatsapp.exe", "whatsapp.root.exe", "telegram.exe", "skype.exe",
 }
 
 
@@ -169,17 +175,17 @@ class MeetingInfo:
             return float(self.meta["seconds"])
         lengths = []
         for track in TRACKS:
-            path = self.folder / f"{track}.wav"
-            if path.is_file():
-                try:
-                    lengths.append(TrackFile(path).seconds)
-                except (OSError, ValueError):
-                    pass
+            try:
+                audio = open_track(self.folder, track)
+            except (OSError, ValueError):
+                continue
+            if audio is not None:
+                lengths.append(audio.seconds)
         return max(lengths, default=0.0)
 
     @property
     def has_audio(self) -> bool:
-        return any((self.folder / f"{t}.wav").is_file() for t in TRACKS)
+        return any(track_paths(self.folder, t) for t in TRACKS)
 
 
 def list_meetings(root: Path, alive: Callable[[int], bool] = pid_alive) -> list[MeetingInfo]:
@@ -260,7 +266,11 @@ class MeetingProcessor:
         stage = "start"
         try:
             stage = "voice detection"
-            tracks = {t: TrackFile(folder / f"{t}.wav") for t in TRACKS if (folder / f"{t}.wav").is_file()}
+            tracks = {t: audio for t in TRACKS if (audio := open_track(folder, t)) is not None}
+            if not tracks and meta.get("stop_reason"):  # recorded to the end, but nothing ever played
+                update_meta(folder, status="empty", stage="", error="")
+                logger.info("Meeting %s: nothing played on any speaker or headset; no note written", name)
+                return MeetingResult("empty", folder, message="Nothing played on any speaker or headset, so no note was written.")
             if not tracks:
                 raise FileNotFoundError(f"No audio in {folder}")
             speech = {t: detect_speech(f) for t, f in tracks.items()}
@@ -326,6 +336,9 @@ class MeetingProcessor:
                 context_lines.append(f"Recorded from: {app}")
             if not tracks.get("me"):
                 context_lines.append("Only the call audio was recorded; the user's own voice is not in it.")
+            spoke = {line.speaker for line in lines}
+            if SPEAKERS["them"] not in spoke:
+                context_lines.append("Nothing was heard from the other side; only the user's own words are in it.")
             summary = summarize(self.text_model, load_profile(self.prompt_dir, PROFILE), transcript, "\n".join(context_lines))
 
             stage = "note"
@@ -337,7 +350,7 @@ class MeetingProcessor:
                 "app": app or "unknown",
                 "engine": self.engine.model,
                 "summary_model": getattr(self.text_model, "model", ""),
-                "speakers": [SPEAKERS[t] for t in ("me", "them") if t in tracks],
+                "speakers": [SPEAKERS[t] for t in ("me", "them") if SPEAKERS[t] in spoke],
             }
             note = write_note(
                 self.notes_dir, f"{when:%Y-%m-%d %H%M} {file_title(summary.title)}",
@@ -366,8 +379,11 @@ class MeetingProcessor:
     def _clean_up(self, folder: Path) -> None:
         shutil.rmtree(folder / "work", ignore_errors=True)  # cached turn text, now in the .raw.txt
         if not self.config.meetings.keep_audio:
-            for track in TRACKS:
-                (folder / f"{track}.wav").unlink(missing_ok=True)
+            for path in [p for t in TRACKS for p in track_paths(folder, t)]:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError as exc:  # the note is written; a file still held open must not undo that
+                    logger.warning("Meeting %s: could not delete %s (%s); delete it by hand", folder.name, path.name, type(exc).__name__)
 
 
 def _started(meta: dict[str, Any], folder: Path) -> datetime:
@@ -447,7 +463,8 @@ class MeetingManager:
         if capture is not None and folder is not None:
             seconds = capture.stop()
             update_meta(folder, status="stopped", stopped=self.now().isoformat(timespec="seconds"),
-                        seconds=round(seconds, 1), stop_reason="shutdown")
+                        seconds=round(seconds, 1), stop_reason="shutdown",
+                        devices=capture.device_names(), call_audio=capture.call_audio())
             logger.info("Meeting %s: stopped by shutdown after %s; it is processed at the next start", folder.name, fmt_ts(seconds))
         self._queue.put(None)
 
@@ -468,7 +485,7 @@ class MeetingManager:
                 "started": self.now().isoformat(timespec="seconds"), "app": app,
                 "capture_mic": m.capture_mic, "keep_audio": m.keep_audio,
             })
-            kwargs: dict[str, Any] = {"clock": self.clock, "thread_init": self.thread_init}
+            kwargs: dict[str, Any] = {"clock": self.clock, "thread_init": self.thread_init, "call_programs": CALL_PROGRAMS}
             if self.first_open_wait is not None:
                 kwargs["first_open_wait"] = self.first_open_wait
             capture = MeetingCapture(folder, self.backend(), m.capture_mic, **kwargs)
@@ -498,7 +515,8 @@ class MeetingManager:
             self._cancel_timer()
             seconds = capture.stop()
             update_meta(folder, status="stopped", stopped=self.now().isoformat(timespec="seconds"),
-                        seconds=round(seconds, 1), stop_reason=reason)
+                        seconds=round(seconds, 1), stop_reason=reason,
+                        devices=capture.device_names(), call_audio=capture.call_audio())
             logger.info("Meeting %s: capture stopped reason=%s length=%s", folder.name, reason, fmt_ts(seconds))
             with self._state_lock:
                 self.stopped_seq += 1
@@ -608,7 +626,7 @@ class MeetingManager:
                 "folder": folder.name if folder else "",
                 "elapsed": int(capture.elapsed()) if capture else 0,
                 "muted": bool(capture.muted) if capture else False,
-                "mic_track": bool(capture and "me" in capture.tracks),
+                "mic_track": bool(capture and capture.me is not None),
                 "no_call_audio": bool(capture and capture.no_call_audio()),
                 "processing": len(self._processing),
                 "stopped_seq": self.stopped_seq,

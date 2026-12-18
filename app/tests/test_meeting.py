@@ -223,6 +223,58 @@ def test_no_transcript_text_or_title_in_the_log(tmp_path, caplog):
         assert secret not in log
 
 
+def test_a_call_that_moved_to_the_headset_reads_as_one_them(tmp_path):
+    """The first answer played on the speakers, the second on the headset after a switch mid-call."""
+    from meeting_fakes import LENGTH, THEM_PARTS, track, write_track
+
+    proc, config = processor(tmp_path)
+    folder = make_meeting(config.meetings_dir, echo=False)
+    write_track(folder / "them.wav", track(8.0, THEM_PARTS[:1]))
+    write_track(folder / "them-2.wav", track(LENGTH, THEM_PARTS[1:]))
+    info = list_meetings(config.meetings_dir)[0]
+    assert info.has_audio and info.seconds == LENGTH
+    note = proc.process(folder).note.read_text(encoding="utf-8")
+    assert "speakers: [Me, Them]\n" in note and 'duration: "00:00:16"' in note
+    assert f"[00:00:03] Them: {THEM_WORDS}" in note and f"[00:00:11] Them: {THEM_WORDS}" in note
+    assert note.count("] Them:") == 2 and not list(folder.glob("*.wav"))
+
+
+def test_a_note_without_the_other_side_says_so(tmp_path):
+    model = FakeSummaryModel()
+    proc, config = processor(tmp_path, model=model)
+    folder = make_meeting(config.meetings_dir, echo=False)
+    (folder / "them.wav").unlink()  # nothing ever played
+    note = proc.process(folder).note.read_text(encoding="utf-8")
+    assert "speakers: [Me]\n" in note and "Nothing was heard from the other side" in model.inputs[0][1]
+
+
+def test_a_capture_where_nothing_played_is_empty_not_failed(tmp_path):
+    proc, config = processor(tmp_path)
+    folder = make_meeting(config.meetings_dir, mic=False)
+    (folder / "them.wav").unlink()
+    assert proc.process(folder).status == "failed"  # cut off, or its files are gone
+    meta = read_meta(folder)
+    (folder / "capture.json").write_text(json.dumps({**meta, "stop_reason": "hotkey"}), encoding="utf-8")
+    result = proc.process(folder)
+    assert result.status == "empty" and "Nothing played" in result.message
+
+
+def test_a_track_that_cannot_be_deleted_keeps_the_note(tmp_path, caplog):
+    proc, config = processor(tmp_path)
+    folder = make_meeting(config.meetings_dir)
+    real = type(folder).unlink
+
+    def unlink(self, missing_ok=False):
+        if self.name == "them.wav":
+            raise PermissionError("in use")
+        return real(self, missing_ok=missing_ok)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(type(folder), "unlink", unlink)
+        assert proc.process(folder).status == "done"
+    assert read_meta(folder)["status"] == "done" and "could not delete them.wav" in caplog.text
+
+
 # -- folders and statuses --
 
 def test_app_label():
@@ -258,8 +310,11 @@ class FakeBackend:
     def __init__(self, loopback_error=None):
         self.loopback_error = loopback_error
 
-    def output_id(self):
-        return "spk"
+    def outputs(self):
+        return {"spk": "Speakers"}
+
+    def call_mics(self, programs):
+        return []
 
     def _recorder(self, value):
         class Rec:
@@ -272,12 +327,12 @@ class FakeBackend:
 
         return Rec()
 
-    def open_loopback(self, sample_rate):
+    def open_loopback(self, device_id, sample_rate):
         if self.loopback_error:
             raise self.loopback_error
         return Opened("spk", "Speakers", self._recorder(0.3))
 
-    def open_mic(self, sample_rate):
+    def open_mic(self, sample_rate, name=None):
         return Opened("mic", "USB Mic", self._recorder(0.2))
 
 
@@ -335,6 +390,7 @@ def test_start_mute_stop_and_the_note_is_announced(manager):
     assert not status["capturing"] and status["done_seq"] == 1 and status["done_status"] == "done"
     assert status["done_note"].endswith("2026-11-18 1405 note.md") and status["stopped_reason"] == "hotkey"
     assert m.fake.folders == ["2026-11-18 1405"]
+    assert set(read_meta(folder)["call_audio"]) == {"Speakers"}
     me = TrackFile(folder / "me.wav")
     assert np.all(me.read(me.frames - 1600, 1600) == 0)  # muted at the end
     with pytest.raises(NotCapturing):

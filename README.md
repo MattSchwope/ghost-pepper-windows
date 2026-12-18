@@ -154,18 +154,19 @@ Transcribe a Teams or Zoom call, or a webinar, from this PC's own audio. No bot 
 
 What it records:
 
-- **Them** is whatever plays on the default speaker or headset, so everyone on the far end is "Them". **Me** is your mic (the dictation mic). Each goes to its own file while it records, under `C:\GhostPepperWindows\meetings\<YYYY-MM-DD HHMM>\`, so a crash keeps everything up to that point.
+- **Them** is whatever plays on any speaker or headset connected to this PC, so everyone on the far end is "Them", and so is music or a video you play during the call. **Me** is the dictation mic, or the mic your call app is using when that is another one, such as a headset's. Each goes to its own file while it records, under `C:\GhostPepperWindows\meetings\<YYYY-MM-DD HHMM>\`, so a crash keeps everything up to that point.
 - Use a headset if you can. On laptop speakers the mic also hears the call; lines where your mic only repeated the call are dropped, but a headset is cleaner.
-- Plugging in a headset mid-call is fine: the capture follows the new default device.
+- Switch between speakers and headset whenever you like, in Windows or inside the call app, or plug a headset in mid-call. It does not matter which device Windows calls the default. `capture.json` in the meeting's folder lists how many seconds of sound each output played.
+- Me follows the mic only for call apps: Teams, Zoom, Webex, Slack, Discord, WhatsApp, Signal, Telegram, Skype and the common browsers. Other programs are ignored, because a recorder such as OBS can hold a mic open all day. A mic that was not connected when the capture started is not picked up until the next one; Me stays on the mic it had.
 - **Mute my mic track** in the tray menu keeps a side conversation out of the transcript. Muting yourself in Teams or Zoom does not mute this track.
 - Dictation keeps working during a capture. What you dictate is pasted as usual and kept out of the meeting.
 - For a webinar where you only listen, set `meetings.capture_mic: false` to record the call audio only.
-- Capture stops on its own after `meetings.max_hours` (4). If nothing has been heard from the call after 2 minutes, a tooltip says so: the call is probably playing on another device.
+- Capture stops on its own after `meetings.max_hours` (4). If no speaker or headset has played at least 3 seconds of sound after 2 minutes, a tooltip says so: the call may be muted, or on your phone. Chimes alone do not count as a call.
 
 After the call:
 
 - Only the stretches with speech are sent to GPT-Transcribe, in batches, with your dictionary terms as spelling hints. Dictionary fixes are applied; light cleanup is not, so the transcript stays word for word. `openai.summary_model` writes the summary from `app/prompts/meeting_capture.md`.
-- The two audio files are deleted once the note is written, unless `meetings.keep_audio: true`.
+- The audio files are deleted once the note is written, unless `meetings.keep_audio: true`.
 - Beside the note, `<same name>.raw.txt` keeps the raw transcript: every turn as GPT-Transcribe returned it, before dictionary fixes and echo removal. Look there when a fix went wrong or a line of yours is missing from the note. It is plain text, so Obsidian and other Markdown tools don't list every transcript twice.
 - If something fails (no internet, for example), the audio stays, a notice says so, and the tray menu offers **Retry failed meeting**. `gpw meeting retry "<folder>"` does the same from PowerShell, and `gpw meeting list` shows every capture and its status. Parts already transcribed are not paid for twice.
 - If the service was killed mid-call, the audio up to that moment is kept and shows as `interrupted` in `gpw meeting list`; `gpw meeting retry` turns it into a note. A capture that was stopped but not yet processed is finished the next time the service starts.

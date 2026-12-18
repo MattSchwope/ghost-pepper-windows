@@ -46,7 +46,7 @@ MeetingNotices(json, seen) {
     if (JsonValue(json, "no_call_audio") = "true" && folder != "" && seen["warned"] != folder) {
         seen["warned"] := folder
         notices.Push({kind: "tip", title: "", target: "",
-            text: "No call audio yet. If the call is on, it may be playing on another device than this PC's default speaker or headset."})
+            text: "No call audio yet on any speaker or headset of this PC. If the call is on, check that its sound is not muted or on your phone."})
     }
     if (stoppedSeq > seen["stopped"]) {
         seen["stopped"] := stoppedSeq
